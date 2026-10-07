@@ -1,0 +1,7 @@
+# Copy this file to  %UserProfile%\.wslconfig   (the file name starts with a dot, no .txt)
+# then in PowerShell run:  wsl --shutdown   and open Ubuntu-24.04 again.
+[wsl2]
+memory=11GB
+processors=10
+swap=4GB
+vmIdleTimeout=-1

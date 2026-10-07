@@ -1,0 +1,13 @@
+# versions the pipeline was developed and tested with
+duckdb==1.5.6
+sqlglot==30.21.0
+lightgbm==4.7.0
+numpy
+pandas
+scikit-learn
+scipy
+pyarrow
+psycopg2-binary
+pytz
+matplotlib
+pytest
