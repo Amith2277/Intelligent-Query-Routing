@@ -16,7 +16,8 @@ from rqr.common import OUT, get_context, open_cold
 from rqr.data import load_dataset, routable
 from rqr.features import extract_features
 from rqr.models import (DualRouter, default_variant, select_variant, b_always_cold, b_bandit, b_classifier, b_mlp, b_planner_cost, b_ridge,
-                    b_rows_threshold, b_static_recency, paired_bootstrap, qerror, route_metrics, tier_xy)
+                    b_rows_threshold, b_shape_rule, b_static_recency, b_structure_lookup, paired_bootstrap, qerror,
+                    route_metrics, tier_xy)
 from rqr.splits import entity_holdout, leave_one_shape_out
 
 
@@ -41,6 +42,8 @@ def all_policies(train, val, R_te, router, seed):
         "static recency rule": b_static_recency(R_te),
         "always cold": b_always_cold(R_te),
         "rows-threshold rule": b_rows_threshold(Rtv, R_te),
+        "shape rule (agg without bucket -> cold)": b_shape_rule(R_te),
+        "structure lookup (tuned on train+val)": b_structure_lookup(Rtv, R_te),
         "ridge (dual)": b_ridge(train, val, R_te),
         "direct classifier": b_classifier(routable(train), routable(val), R_te, seed),
         "NN regressor (Neo-style, plan-free)": b_mlp(train, val, R_te, seed),
@@ -52,8 +55,59 @@ def all_policies(train, val, R_te, router, seed):
     return pol
 
 
+# what each policy has to compute per query before it can decide
+COST_CLASS = {
+    "static recency rule": "none", "always cold": "none",
+    "rows-threshold rule": "features", "shape rule (agg without bucket -> cold)": "features",
+    "structure lookup (tuned on train+val)": "features", "planner-cost rule": "explain",
+}   # every other policy: features + model prediction
+
+
+def decision_overhead(R, ctx, router, reps=3) -> dict:
+    """Per-query decision time (ms) on R, median of `reps` runs: feature extraction alone, and
+    features + both regressor predictions. The prediction time of the other learned baselines is
+    approximated by the router's (parsing dominates both)."""
+    feat, full = [], []
+    names = router.hot.feature_name()
+    for q in R.sql_pg:
+        tf, tm = [], []
+        for _ in range(reps):
+            t0 = time.perf_counter()
+            f = extract_features(q, ctx)
+            t1 = time.perf_counter()
+            x = np.array([[float(f[k]) for k in names]])
+            router.hot.predict(x, num_threads=1)
+            router.cold.predict(x, num_threads=1)
+            t2 = time.perf_counter()
+            tf.append((t1 - t0) * 1000)
+            tm.append((t2 - t0) * 1000)
+        feat.append(np.median(tf))
+        full.append(np.median(tm))
+    explain = R.explain_ms.to_numpy(float) if "explain_ms" in R else np.full(len(R), np.nan)
+    return dict(none=np.zeros(len(R)), features=np.array(feat), model=np.array(full),
+                explain=np.nan_to_num(explain, nan=0.0))
+
+
+def charged(R, pol, oh) -> tuple[pd.DataFrame, dict]:
+    """Seed-0 policies re-scored with their decision overhead, overall and per query class."""
+    rows, per_policy = [], {}
+    classes = sorted(R.qclass.dropna().unique()) if "qclass" in R else []
+    for name, th in pol.items():
+        o = oh[COST_CLASS.get(name, "model")]
+        per_policy[name] = o
+        m0, m1 = route_metrics(R, th), route_metrics(R, th, o)
+        row = dict(policy=name, overhead=COST_CLASS.get(name, "features+model"),
+                   median_oh_ms=float(np.median(o)), ratio_free=m0["latency_ratio"], ratio_charged=m1["latency_ratio"],
+                   p50_charged_ms=m1["p50_ms"])
+        for c in classes:
+            k = (R.qclass == c).to_numpy()
+            row[f"ratio_charged_{c}"] = route_metrics(R[k], np.asarray(th)[k], o[k])["latency_ratio"]
+        rows.append(row)
+    return pd.DataFrame(rows), per_policy
+
+
 # ----------------------------------------------------------------------------
-def steady_state(df, seeds):
+def steady_state(df, seeds, ctx=None):
     train, val, test = frames(df)
     R_te = routable(test)
     per_seed = {}
@@ -71,6 +125,7 @@ def steady_state(df, seeds):
         qerrs.append({"hot": qerror(ph, R_te.y_hot, R_te.cens_hot), "cold": qerror(pc, R_te.y_cold, R_te.cens_cold)})
         if s == 0:
             pol0 = all_policies(train, val, R_te, router, s)
+            router0 = router
     rows = []
     for name, ms in per_seed.items():
         row = {"policy": name}
@@ -95,8 +150,19 @@ def steady_state(df, seeds):
         m, lo, hi = paired_bootstrap(R_te, th, pol0["static recency rule"])
         vs_static[name] = dict(diff=m, lo=lo, hi=hi,
                                verdict="better than static" if hi < 0 else ("worse than static" if lo > 0 else "no significant difference"))
-    qe = {t: {k: float(np.mean([q[t][k] for q in qerrs])) for k in ("q50", "q90")} for t in ("hot", "cold")}
+    oh_table, boot_oh = None, {}
+    if ctx is not None:
+        oh_table, oh_of = charged(R_te, pol0, decision_overhead(R_te, ctx, router0))
+        r_name = "router (dual LightGBM)"
+        for name, th in pol0.items():
+            if name == r_name:
+                continue
+            m, lo, hi = paired_bootstrap(R_te, pol0[r_name], th, oh_a=oh_of[r_name], oh_b=oh_of[name])
+            verdict = "router better" if hi < 0 else ("router worse" if lo > 0 else "no significant difference")
+            boot_oh[name] = dict(diff=m, lo=lo, hi=hi, verdict=verdict)
+    qe ={t: {k: float(np.mean([q[t][k] for q in qerrs])) for k in ("q50", "q90")} for t in ("hot", "cold")}
     return dict(table=pd.DataFrame(rows), bootstrap=boot, vs_static=vs_static, qerror=qe, n_test=len(R_te),
+                overhead_table=oh_table, bootstrap_charged=boot_oh,
                 n_test_all=len(test), n_ineligible=int((~test.eligible).sum()),
                 censored=dict(hot=int(df.cens_hot.fillna(False).sum()), cold=int(df.cens_cold.fillna(False).sum())),
                 high_variance=dict(hot=int(df.get("hv_hot", pd.Series(dtype=bool)).fillna(False).sum()),
@@ -118,6 +184,7 @@ def loso(df):
         rows.append(dict(held_out_shape=shape, n=len(R),
                          router=route_metrics(R, th)["latency_ratio"],
                          static=route_metrics(R, b_static_recency(R))["latency_ratio"],
+                         shape_rule=route_metrics(R, b_shape_rule(R))["latency_ratio"],
                          rows_rule=route_metrics(R, b_rows_threshold(routable(pd.concat([train, val])), R))["latency_ratio"],
                          always_cold=route_metrics(R, b_always_cold(R))["latency_ratio"]))
     t = pd.DataFrame(rows)
@@ -142,6 +209,7 @@ def transfer(tsbs, target, name, ks=(25, 50, 100), seed=0):
     add("zero-shot router (trained on TSBS)", base.to_hot(R))
     add("static recency rule", b_static_recency(R))
     add("always cold", b_always_cold(R))
+    add("shape rule (agg without bucket -> cold, untuned)", b_shape_rule(R))
     add("rows-threshold rule (tuned on TSBS)", b_rows_threshold(Rtv, R))
     pc = b_planner_cost(Rtv, R)
     if pc is not None:
@@ -222,8 +290,10 @@ def main():
     out.append(f"\nChosen: **{best}** (gbm = LightGBM as specified; lin = ridge baseline + LightGBM residual; "
                f"+w = samples weighted by sqrt(latency)). Used for every router below and in drift.py.\n")
 
-    ss = steady_state(tsbs, a.seeds)
-    res["steady"] = dict(bootstrap=ss["bootstrap"], qerror=ss["qerror"], n_test=ss["n_test"], censored=ss["censored"])
+    ctx = get_context("tsbs")
+    ss = steady_state(tsbs, a.seeds, ctx)
+    res["steady"] = dict(bootstrap=ss["bootstrap"], qerror=ss["qerror"], n_test=ss["n_test"], censored=ss["censored"],
+                         overhead_charged=ss["overhead_table"].to_dict("records"), bootstrap_charged=ss["bootstrap_charged"])
     out.append(f"## 1. TSBS steady state (test split, {ss['n_test']} routable queries; {ss['n_ineligible']} of {ss['n_test_all']} "
                f"test queries are ineligible and go to cold by rule)\n\nMean ± sd over {a.seeds} seeds. latency_ratio = total chosen latency / oracle.\n")
     out.append(md(ss["table"]))
@@ -234,13 +304,19 @@ def main():
     out.append(f"\nRegressor q-error (median / p90, censored excluded): hot {ss['qerror']['hot']['q50']:.2f} / {ss['qerror']['hot']['q90']:.2f}, "
                f"cold {ss['qerror']['cold']['q50']:.2f} / {ss['qerror']['cold']['q90']:.2f}. "
                f"Censored labels (all pools): {ss['censored']}; high-variance labels: {ss['high_variance']}.\n")
+    out.append("### 1b. With decision overhead charged (seed 0)\n\nEach policy pays, per query, what it must compute before "
+               "deciding: nothing (static, always cold), feature extraction (rule baselines), EXPLAIN time (planner-cost rule), "
+               "or features + prediction (learned policies; the router's prediction time stands in for the others). "
+               "The oracle pays nothing. Per-class columns split point lookups from scans.\n")
+    out.append(md(ss["overhead_table"]))
+    out.append("\nPaired bootstrap with overhead charged to both sides, router minus baseline:\n")
+    out.append(md(pd.DataFrame([dict(baseline=k, **v) for k, v in ss["bootstrap_charged"].items()])))
 
     lo = loso(tsbs)
     res["loso"] = lo.to_dict("records")
     out.append("## 2. Leave-one-shape-out (TSBS)\n")
     out.append(md(lo))
 
-    ctx = get_context("tsbs")
     train, val, _ = frames(tsbs)
     r0 = DualRouter.fit(train, val)
     oh = overhead(tsbs, ctx, r0)

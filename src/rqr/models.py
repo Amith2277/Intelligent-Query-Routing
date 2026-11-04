@@ -206,6 +206,31 @@ def b_planner_cost(train_val, R):
     return R.plan_cost.fillna(np.inf).to_numpy(float) < c
 
 
+def b_shape_rule(R):
+    """Hand-written HTAP rule, no tuning: aggregations without time bucketing go to the columnar
+    cold tier, everything else stays hot. The rule an engineer would write before any ML."""
+    cold = R.has_aggregation.astype(bool) & ~R.has_time_bucket.astype(bool)
+    return ~cold.to_numpy()
+
+
+STRUCT_COLS = ["has_aggregation", "has_time_bucket", "has_group_by", "has_entity_filter", "has_limit", "has_order_by"]
+
+
+def _structure(df) -> list[tuple]:
+    return list(zip(*(df[c].astype(int) for c in STRUCT_COLS), (df.num_joins > 0).astype(int)))
+
+
+def b_structure_lookup(train_val, R):
+    """Lookup table, not a model: for each query structure (the yes/no features above plus 'has a
+    join'), the tier with the lower total latency on train+val. Unseen structures go hot."""
+    tot = {}
+    for k, h, c in zip(_structure(train_val), train_val.y_hot, train_val.y_cold):
+        a = tot.setdefault(k, [0.0, 0.0])
+        a[0] += h
+        a[1] += c
+    return np.array([tot[k][0] <= tot[k][1] if k in tot else True for k in _structure(R)])
+
+
 def b_ridge(train, val, R):
     out = []
     for tier in ("hot", "cold"):
@@ -270,9 +295,12 @@ def b_bandit(train, val, R, seed=0, alpha=0.6, epochs=4):
 # ----------------------------------------------------------------------------
 # metrics
 # ----------------------------------------------------------------------------
-def route_metrics(R: pd.DataFrame, to_hot) -> dict:
+def route_metrics(R: pd.DataFrame, to_hot, overhead_ms=0.0) -> dict:
+    """overhead_ms (scalar or per-query array) is the policy's own decision time, added to the
+    chosen latency. The oracle pays none. costly_misroutes compares tiers only, without it."""
     to_hot = np.asarray(to_hot, bool)
-    ch = np.where(to_hot, R.y_hot, R.y_cold)
+    tier = np.where(to_hot, R.y_hot, R.y_cold)
+    ch = tier + np.asarray(overhead_ms, float)
     other = np.where(to_hot, R.y_cold, R.y_hot)
     orc = np.minimum(R.y_hot, R.y_cold)
     return {
@@ -283,7 +311,7 @@ def route_metrics(R: pd.DataFrame, to_hot) -> dict:
         "acc_band10": float((ch <= 1.1 * orc).mean()),
         "p50_ms": float(np.percentile(ch, 50)), "p95_ms": float(np.percentile(ch, 95)),
         "p99_ms": float(np.percentile(ch, 99)),
-        "costly_misroutes": float(((ch > 2 * other) & (ch - other > 100)).mean()),
+        "costly_misroutes": float(((tier > 2 * other) & (tier - other > 100)).mean()),
         "hot_share": float(to_hot.mean()),
     }
 
@@ -295,11 +323,12 @@ def qerror(pred_ln, y_ms, censored=None) -> dict:
     return {"q50": float(np.median(q)), "q90": float(np.percentile(q, 90)), "n": int(keep.sum())}
 
 
-def paired_bootstrap(R: pd.DataFrame, a_hot, b_hot, n=1000, seed=0):
-    """Distribution of ratio(a) - ratio(b) over query resamples; a negative mean favours a."""
+def paired_bootstrap(R: pd.DataFrame, a_hot, b_hot, n=1000, seed=0, oh_a=0.0, oh_b=0.0):
+    """Distribution of ratio(a) - ratio(b) over query resamples; a negative mean favours a.
+    oh_a / oh_b: per-query decision overhead (ms) of each policy, as in route_metrics."""
     rng = np.random.default_rng(seed)
-    ca = np.where(a_hot, R.y_hot, R.y_cold)
-    cb = np.where(b_hot, R.y_hot, R.y_cold)
+    ca = np.where(a_hot, R.y_hot, R.y_cold) + np.broadcast_to(np.asarray(oh_a, float), len(R))
+    cb = np.where(b_hot, R.y_hot, R.y_cold) + np.broadcast_to(np.asarray(oh_b, float), len(R))
     orc = np.minimum(R.y_hot, R.y_cold).to_numpy()
     idx = rng.integers(0, len(R), (n, len(R)))
     d = ca[idx].sum(1) / orc[idx].sum(1) - cb[idx].sum(1) / orc[idx].sum(1)
