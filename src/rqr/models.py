@@ -6,6 +6,7 @@ go to cold by rule and are reported separately.
 """
 from __future__ import annotations
 
+import re
 import warnings
 
 import lightgbm as lgb
@@ -229,6 +230,26 @@ def b_structure_lookup(train_val, R):
         a[0] += h
         a[1] += c
     return np.array([tot[k][0] <= tot[k][1] if k in tot else True for k in _structure(R)])
+
+
+# A query with no GROUP BY and no aggregate call reads raw rows (a point lookup or a bounded
+# window): on the hot tier it costs a few ms, the same order as parsing it for the router, so the
+# router gains nothing on it and pays ~1 ms. This check runs on the SQL text before any parse.
+_AGGREGATING = re.compile(r"\bgroup\s+by\b|\b(?:count|sum|avg|min|max|stddev\w*|var\w*|percentile_\w+|quantile\w*)\s*\(",
+                          re.IGNORECASE)
+
+
+def is_point_lookup(sql: str) -> bool:
+    return _AGGREGATING.search(sql) is None
+
+
+def point_mask(R) -> np.ndarray:
+    return np.array([is_point_lookup(q) for q in R.sql_pg], bool)
+
+
+def bypass_to_hot(router, R) -> np.ndarray:
+    """Router with a point-lookup fast path: raw-row queries go hot without parsing or predicting."""
+    return router.to_hot(R) | point_mask(R)
 
 
 def b_ridge(train, val, R):

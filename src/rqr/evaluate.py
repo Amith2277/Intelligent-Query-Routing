@@ -16,8 +16,8 @@ from rqr.common import OUT, get_context, open_cold
 from rqr.data import load_dataset, routable
 from rqr.features import extract_features
 from rqr.models import (DualRouter, default_variant, select_variant, b_always_cold, b_bandit, b_classifier, b_mlp, b_planner_cost, b_ridge,
-                    b_rows_threshold, b_shape_rule, b_static_recency, b_structure_lookup, paired_bootstrap, qerror,
-                    route_metrics, tier_xy)
+                    b_rows_threshold, b_shape_rule, b_static_recency, b_structure_lookup, bypass_to_hot,
+                    is_point_lookup, paired_bootstrap, point_mask, qerror, route_metrics, tier_xy)
 from rqr.splits import entity_holdout, leave_one_shape_out
 
 
@@ -39,6 +39,7 @@ def all_policies(train, val, R_te, router, seed):
     Rtv = routable(pd.concat([train, val]))
     pol = {
         "router (dual LightGBM)": router.to_hot(R_te),
+        "router + point-lookup bypass": bypass_to_hot(router, R_te),
         "static recency rule": b_static_recency(R_te),
         "always cold": b_always_cold(R_te),
         "rows-threshold rule": b_rows_threshold(Rtv, R_te),
@@ -60,18 +61,23 @@ COST_CLASS = {
     "static recency rule": "none", "always cold": "none",
     "rows-threshold rule": "features", "shape rule (agg without bucket -> cold)": "features",
     "structure lookup (tuned on train+val)": "features", "planner-cost rule": "explain",
+    "router + point-lookup bypass": "bypass",
 }   # every other policy: features + model prediction
 
 
 def decision_overhead(R, ctx, router, reps=3) -> dict:
     """Per-query decision time (ms) on R, median of `reps` runs: feature extraction alone, and
     features + both regressor predictions. The prediction time of the other learned baselines is
-    approximated by the router's (parsing dominates both)."""
-    feat, full = [], []
+    approximated by the router's (parsing dominates both). `bypass` = the text check alone for
+    point lookups, the text check + features + predictions for the rest."""
+    feat, full, fast = [], [], []
     names = router.hot.feature_name()
     for q in R.sql_pg:
-        tf, tm = [], []
+        tf, tm, tq = [], [], []
         for _ in range(reps):
+            t0 = time.perf_counter()
+            is_point_lookup(q)
+            tq.append((time.perf_counter() - t0) * 1000)
             t0 = time.perf_counter()
             f = extract_features(q, ctx)
             t1 = time.perf_counter()
@@ -83,9 +89,11 @@ def decision_overhead(R, ctx, router, reps=3) -> dict:
             tm.append((t2 - t0) * 1000)
         feat.append(np.median(tf))
         full.append(np.median(tm))
+        fast.append(np.median(tq))
     explain = R.explain_ms.to_numpy(float) if "explain_ms" in R else np.full(len(R), np.nan)
-    return dict(none=np.zeros(len(R)), features=np.array(feat), model=np.array(full),
-                explain=np.nan_to_num(explain, nan=0.0))
+    fast, full = np.array(fast), np.array(full)
+    return dict(none=np.zeros(len(R)), features=np.array(feat), model=full,
+                explain=np.nan_to_num(explain, nan=0.0), bypass=np.where(point_mask(R), fast, fast + full))
 
 
 def charged(R, pol, oh) -> tuple[pd.DataFrame, dict]:
@@ -167,7 +175,9 @@ def steady_state(df, seeds, ctx=None):
                 censored=dict(hot=int(df.cens_hot.fillna(False).sum()), cold=int(df.cens_cold.fillna(False).sum())),
                 high_variance=dict(hot=int(df.get("hv_hot", pd.Series(dtype=bool)).fillna(False).sum()),
                                    cold=int(df.get("hv_cold", pd.Series(dtype=bool)).fillna(False).sum())),
-                router_seed0=pol0["router (dual LightGBM)"])
+                router_seed0=pol0["router (dual LightGBM)"],
+                point_check=dict(n_point=int(point_mask(R_te).sum()),
+                                 agrees_with_features=float((point_mask(R_te) == (R_te.has_aggregation == 0)).mean())))
 
 
 def loso(df):
@@ -183,6 +193,7 @@ def loso(df):
         th = router.to_hot(R)
         rows.append(dict(held_out_shape=shape, n=len(R),
                          router=route_metrics(R, th)["latency_ratio"],
+                         router_bypass=route_metrics(R, th | point_mask(R))["latency_ratio"],
                          static=route_metrics(R, b_static_recency(R))["latency_ratio"],
                          shape_rule=route_metrics(R, b_shape_rule(R))["latency_ratio"],
                          rows_rule=route_metrics(R, b_rows_threshold(routable(pd.concat([train, val])), R))["latency_ratio"],
@@ -207,6 +218,7 @@ def transfer(tsbs, target, name, ks=(25, 50, 100), seed=0):
         rows.append(dict(setting=label, latency_ratio=m["latency_ratio"], acc_band10=m["acc_band10"],
                          costly_misroutes=m["costly_misroutes"], hot_share=m["hot_share"]))
     add("zero-shot router (trained on TSBS)", base.to_hot(R))
+    add("zero-shot router + point-lookup bypass", bypass_to_hot(base, R))
     add("static recency rule", b_static_recency(R))
     add("always cold", b_always_cold(R))
     add("shape rule (agg without bucket -> cold, untuned)", b_shape_rule(R))
@@ -224,6 +236,7 @@ def transfer(tsbs, target, name, ks=(25, 50, 100), seed=0):
     ind = DualRouter.fit(g_tr, g_va)
     ind.tune_delta(routable(g_va))
     add(f"in-domain router (trained on {name})", ind.to_hot(R))
+    add("in-domain router + point-lookup bypass", bypass_to_hot(ind, R))
     t = pd.DataFrame(rows)
     return dict(table=t, n_test=len(R))
 
@@ -304,10 +317,14 @@ def main():
     out.append(f"\nRegressor q-error (median / p90, censored excluded): hot {ss['qerror']['hot']['q50']:.2f} / {ss['qerror']['hot']['q90']:.2f}, "
                f"cold {ss['qerror']['cold']['q50']:.2f} / {ss['qerror']['cold']['q90']:.2f}. "
                f"Censored labels (all pools): {ss['censored']}; high-variance labels: {ss['high_variance']}.\n")
+    pt = ss["point_check"]
+    out.append(f"Point-lookup bypass: the text check (no GROUP BY, no aggregate call) marks {pt['n_point']} of {ss['n_test']} "
+               f"test queries as point lookups and agrees with the parsed has_aggregation feature on {pt['agrees_with_features']:.1%}.\n")
     out.append("### 1b. With decision overhead charged (seed 0)\n\nEach policy pays, per query, what it must compute before "
                "deciding: nothing (static, always cold), feature extraction (rule baselines), EXPLAIN time (planner-cost rule), "
                "or features + prediction (learned policies; the router's prediction time stands in for the others). "
-               "The oracle pays nothing. Per-class columns split point lookups from scans.\n")
+               "The point-lookup bypass pays the text check, plus features and prediction only on queries it does not send "
+               "straight to hot. The oracle pays nothing. Per-class columns split point lookups from scans.\n")
     out.append(md(ss["overhead_table"]))
     out.append("\nPaired bootstrap with overhead charged to both sides, router minus baseline:\n")
     out.append(md(pd.DataFrame([dict(baseline=k, **v) for k, v in ss["bootstrap_charged"].items()])))
