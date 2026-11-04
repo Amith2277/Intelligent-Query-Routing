@@ -18,11 +18,21 @@ def read_jsonl(p) -> pd.DataFrame:
     return pd.read_json(p, lines=True, dtype=False) if p.exists() else pd.DataFrame()
 
 
-def bad_epochs(L: pd.DataFrame, tol: float = CANARY_TOL) -> set[int]:
-    """Epoch k (labels measured between canary check k and k+1) is dropped if either check was bad."""
-    c = L[L.qid == "canary"]
-    bad = {int(r.canary_epoch) for r in c.itertuples() if abs(r.latency_ms - 1.0) > tol}
-    return bad | {e - 1 for e in bad}
+def label_runs(L: pd.DataFrame) -> np.ndarray:
+    """label.py run of each line, in file order. Files written before harness._last_epoch restarted
+    canary_epoch at 0 in every run, so an epoch number is only unique within a run; a new run starts
+    where the epoch goes down. (Two runs stay merged if one ended on the epoch the next began with.)"""
+    e = L.canary_epoch.to_numpy()
+    return np.concatenate([[0], np.cumsum(e[1:] < e[:-1])]) if len(e) else e
+
+
+def bad_epochs(L: pd.DataFrame, tol: float = CANARY_TOL) -> set[tuple[int, int]]:
+    """(run, epoch) pairs to drop: epoch k (labels measured between canary check k and k+1) is
+    dropped if either check was bad, within the same label.py run only."""
+    run = label_runs(L)
+    c = (L.qid == "canary").to_numpy()
+    bad = {(int(r), int(e)) for r, e, v in zip(run[c], L.canary_epoch[c], L.latency_ms[c]) if abs(v - 1.0) > tol}
+    return bad | {(r, e - 1) for r, e in bad}
 
 
 def load_labels(dataset: str, drop_bad_epochs: bool = True) -> tuple[pd.DataFrame, dict]:
@@ -31,9 +41,10 @@ def load_labels(dataset: str, drop_bad_epochs: bool = True) -> tuple[pd.DataFram
     info = {"n_measurements": int((L.qid != "canary").sum())}
     if drop_bad_epochs:
         be = bad_epochs(L)
-        info["bad_epochs"] = sorted(be)
-        info["dropped_for_bad_epochs"] = int(((L.qid != "canary") & L.canary_epoch.isin(be)).sum())
-        L = L[~L.canary_epoch.isin(be)]
+        in_bad = np.array([(int(r), int(e)) in be for r, e in zip(label_runs(L), L.canary_epoch)], bool)
+        info["bad_epochs"] = [list(p) for p in sorted(be)]
+        info["dropped_for_bad_epochs"] = int(((L.qid != "canary").to_numpy() & in_bad).sum())
+        L = L[~in_bad]
     L = L[(L.qid != "canary") & (L.status != "FAILED")]
     L = L.drop_duplicates(["qid", "tier", "index_config"], keep="last")
     w = {}

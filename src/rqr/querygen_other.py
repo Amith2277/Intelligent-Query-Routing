@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
+from rqr.querygen import duck_bucket
+
 # ----------------------------------------------------------------------------
 # London Smart Meter: TSBS shapes with meter_id / kwh
 # ----------------------------------------------------------------------------
@@ -67,7 +69,7 @@ class LondonQueryGenerator:
 
     @staticmethod
     def _b(bucket, dialect):
-        return f"time_bucket(INTERVAL '{bucket}', ts)" if dialect == "duckdb" else f"time_bucket('{bucket}', ts)"
+        return duck_bucket(dict(L_BUCKETS)[bucket], "ts") if dialect == "duckdb" else f"time_bucket('{bucket}', ts)"
 
     def _render(self, shape, lo, hi, ents, bucket, limit, thr, dialect):
         w = self._where(lo, hi, ents, dialect, thr)

@@ -17,6 +17,17 @@ METRICS = ["usage_user", "usage_system", "usage_idle", "usage_nice", "usage_iowa
 BUCKETS = [("1 minute", 60), ("5 minutes", 300), ("15 minutes", 900),
            ("1 hour", 3600), ("1 day", 86400)]
 
+
+def duck_bucket(width_s: int, col: str) -> str:
+    """DuckDB bucket expression. Not time_bucket(INTERVAL, col): on a TIMESTAMPTZ column that runs
+    time-zone-aware calendar logic per row and was up to 147x slower (out/bucket_test.md), which made
+    the cold tier look slow for reasons unrelated to the storage design. Integer floor division on
+    the epoch gives the same buckets (every width divides a day, and time_bucket's default origin
+    2000-01-03 is a whole number of days after the epoch) and still returns TIMESTAMPTZ, so the
+    cross-engine result fingerprint keeps matching the hot tier."""
+    assert 86400 % width_s == 0, width_s
+    return f"to_timestamp((epoch_us({col}) // {width_s * 1_000_000}) * {width_s})"
+
 # shape_id -> class used by the drift scheduler
 SHAPES = {
     "lastpoint":        "point",   # newest readings for a few hosts
@@ -134,7 +145,7 @@ class TsbsQueryGenerator:
     def _bucket_expr(bucket: str, dialect: str, alias: str = "") -> str:
         col = f"{alias}.time" if alias else "time"
         if dialect == "duckdb":
-            return f"time_bucket(INTERVAL '{bucket}', {col})"
+            return duck_bucket(dict(BUCKETS)[bucket], col)
         return f"time_bucket('{bucket}', {col})"
 
     def render(self, s: QuerySpec, dialect: str) -> str:

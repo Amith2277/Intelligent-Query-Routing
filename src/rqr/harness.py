@@ -243,6 +243,18 @@ def _done_keys(path: Path) -> set[tuple[str, str, str]]:
     return keys
 
 
+def _last_epoch(path: Path) -> int:
+    """Highest canary epoch already in the file. A new run continues from it, so epoch numbers stay
+    unique across runs and data.bad_epochs never confuses one run's throttled epoch with another's."""
+    if not path.exists():
+        return 0
+    last = 0
+    with path.open() as f:
+        for line in f:
+            last = max(last, int(json.loads(line).get("canary_epoch", 0)))
+    return last
+
+
 def run_labels(queries: list[dict], hot, cold, cfg: HarnessConfig,
                canaries: list[dict], index_config: str = "base",
                eligible_only_hot: bool = True):
@@ -252,7 +264,7 @@ def run_labels(queries: list[dict], hot, cold, cfg: HarnessConfig,
     todo = [q for q in queries]
     rng.shuffle(todo)                 # execution order independent of split / shape
     canary_base = {}
-    epoch, since_canary, n_err, n_done = 0, 0, 0, 0
+    epoch, since_canary, n_err, n_done = _last_epoch(cfg.out_path), 0, 0, 0
 
     def write(m: Measurement):
         with cfg.out_path.open("a") as f:
