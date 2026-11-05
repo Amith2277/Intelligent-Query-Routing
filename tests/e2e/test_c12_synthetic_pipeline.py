@@ -1,9 +1,11 @@
-"""Logic test with SYNTHETIC labels that contain a known hot/cold crossover and a known index
-benefit. Passes if the pipeline recovers them: the router must beat the static recency rule,
-and the advisor must create the index whose benefit is built in. Runs in about a minute, no
-database needed beyond the pools produced by build_pools.py.
+"""C12 End to end (formerly tests/test_synthetic.py; the two tests are unchanged).
 
-    python tests/test_synthetic.py
+Logic test with SYNTHETIC labels that contain a known hot/cold crossover and a known index
+benefit. Passes if the pipeline recovers them: the router must beat the static recency rule,
+and the advisor must create the index whose benefit is built in. Needs the pools and context the
+smoke pipeline builds under ~/rqr/smoke, so it runs as the last step of scripts/smoke_test.sh:
+
+    bash scripts/run_tests.sh e2e
 """
 import numpy as np
 import pandas as pd

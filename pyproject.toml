@@ -19,3 +19,10 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "unit: no database; temp RQR_ROOT (default tier)",
+    "data: read-only checks of the real artifacts under ~/rqr/out",
+    "db: needs PostgreSQL + DuckDB; throwaway database rqr_test",
+    "e2e: end-to-end on the smoke database rqr_smoke",
+    "threat: probe for a hidden or future risk; a failure means the risk is real, not that the test is broken",
+]

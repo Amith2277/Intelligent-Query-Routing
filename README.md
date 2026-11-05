@@ -112,8 +112,8 @@ TPC-H and London, London entity holdout) and `out/drift_results.md` (advisor dec
 rqr/
 ├── pyproject.toml, requirements.txt, README.md
 ├── src/rqr/        Python package (run modules as  python -m rqr.<module>)
-├── tests/          test_features.py (pytest), test_synthetic.py (needs pools)
-├── scripts/        numbered shell pipeline + env.sh (puts src/ on PYTHONPATH)
+├── tests/          component tests C00-C12 in tiers unit/ data/ db/ e2e/ (see tests/README.md)
+├── scripts/        numbered shell pipeline, env.sh (puts src/ on PYTHONPATH), run_tests.sh
 ├── config/         wslconfig.txt for the Windows side
 ├── data/  out/     real-run data and results (RQR_ROOT=~/rqr)
 └── smoke/          smoke-test sandbox, data/ and out/ (RQR_ROOT=~/rqr/smoke, wiped on every smoke run)
@@ -128,11 +128,12 @@ All modules live in `src/rqr/`; tests in `tests/`.
 | File | Role |
 |---|---|
 | `diagnose.py`, `validate_queries.py` | regret breakdown of the router; authenticity/usefulness checks of the query workload |
-| `features.py`, `test_features.py` | 19-feature sqlglot extractor, canonical templates, 14 tests |
+| `features.py` | 19-feature sqlglot extractor, canonical templates |
 | `querygen.py`, `querygen_other.py` | TSBS (8 shapes), London (8), TPC-H (5) generators, dual-dialect SQL |
 | `harness.py`, `label.py` | measurement harness (timeouts, repeats, canaries, fingerprints, resume) and CLI |
 | `prep_*.py`, `synth_data.py` | dataset loading, Parquet export, parity, hot-tier trim; synthetic smoke data |
 | `build_pools.py`, `splits.py`, `data.py` | pools, features, splits, label joins |
 | `models.py`, `evaluate.py` | regressors, baselines, metrics, all routing experiments |
 | `candidates.py`, `drift.py`, `scheduler.py`, `measure_write_amp.py` | indexes, advisor, drift replay, write amplification |
-| `test_synthetic.py` | logic test with synthetic labels (known crossover and index benefit) |
+| `robustness.py`, `compression_baseline.py`, `bucket_test.py` | re-drawn splits, transfer uncertainty, out-of-range queries; TimescaleDB compression baseline; DuckDB bucketing timing |
+| `tests/` | component test suite, run with `bash scripts/run_tests.sh {unit,data,db,e2e,all}`; see `tests/README.md` |
