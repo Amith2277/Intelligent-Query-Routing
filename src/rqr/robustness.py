@@ -31,7 +31,7 @@ from rqr.common import OUT
 from rqr.data import load_dataset, routable
 from rqr.evaluate import all_policies, frames, md
 from rqr.models import (DualRouter, b_always_cold, b_planner_cost, b_rows_threshold, b_shape_rule,
-                        b_static_recency, bypass_to_hot, paired_bootstrap, route_metrics)
+                        b_static_recency, bypass_to_hot, paired_bootstrap, point_mask, route_metrics)
 from rqr.splits import stratified_split
 
 ROUTER, BYPASS, STATIC = "router (dual LightGBM)", "router + point-lookup bypass", "static recency rule"
@@ -155,9 +155,12 @@ def out_of_range(tsbs, q=0.25, reps=5):
         if len(routable(OUTS)) < 40:
             print(f"  {feat} {side}: only {len(routable(OUTS))} routable queries outside the range, skipped", flush=True)
             continue
-        res = {k: [] for k in ("extrapolating router", "reference router", "static recency rule",
-                               "planner-cost rule (in-range)", "rows-threshold rule (in-range)", "shape rule")}
-        vs = {"extrapolating router vs static": [], "extrapolating router vs reference": [], "reference vs static": []}
+        res = {k: [] for k in ("extrapolating router", "extrapolating router + bypass", "reference router",
+                               "static recency rule", "planner-cost rule (in-range)", "rows-threshold rule (in-range)",
+                               "shape rule")}
+        vs = {"extrapolating router vs static": [], "extrapolating router + bypass vs static": [],
+              "extrapolating router vs reference": [], "reference vs static": []}
+        point_share = []
         n_test = 0
         for rep in range(reps):
             rng = np.random.default_rng(rep)
@@ -174,8 +177,11 @@ def out_of_range(tsbs, q=0.25, reps=5):
             ref_tr = pd.concat([M.loc[keep], M.loc[o_tr]])
             ref = fit_router(ref_tr, ex_va, seed=42 + rep)
             th_ex, th_ref, th_st = ex.to_hot(R), ref.to_hot(R), b_static_recency(R)
+            th_bp = bypass_to_hot(ex, R)
+            point_share.append(float(point_mask(R).mean()))
             Rtv_in = routable(pd.concat([ex_tr, ex_va]))
             res["extrapolating router"].append(route_metrics(R, th_ex)["latency_ratio"])
+            res["extrapolating router + bypass"].append(route_metrics(R, th_bp)["latency_ratio"])
             res["reference router"].append(route_metrics(R, th_ref)["latency_ratio"])
             res["static recency rule"].append(route_metrics(R, th_st)["latency_ratio"])
             pc = b_planner_cost(Rtv_in, R)
@@ -184,12 +190,13 @@ def out_of_range(tsbs, q=0.25, reps=5):
             res["rows-threshold rule (in-range)"].append(route_metrics(R, b_rows_threshold(Rtv_in, R))["latency_ratio"])
             res["shape rule"].append(route_metrics(R, b_shape_rule(R))["latency_ratio"])
             for key, a, b in (("extrapolating router vs static", th_ex, th_st),
+                              ("extrapolating router + bypass vs static", th_bp, th_st),
                               ("extrapolating router vs reference", th_ex, th_ref),
                               ("reference vs static", th_ref, th_st)):
                 _, lo, hi = paired_bootstrap(R, a, b, seed=rep)
                 vs[key].append(verdict(lo, hi))
         row = dict(held_out=f"{feat} {'>' if side == 'high' else '<'} {cut:.3g}", n_test=n_test,
-                   n_train_in_range=len(IN))
+                   n_train_in_range=len(IN), point_lookup_share=f"{np.mean(point_share):.0%}")
         for k, v in res.items():
             row[k] = f"{np.mean(v):.3f} ± {np.std(v):.3f}" if v else "-"
         for k, v in vs.items():
