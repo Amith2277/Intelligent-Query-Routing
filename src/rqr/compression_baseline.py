@@ -43,7 +43,7 @@ LABELS = OUT / "labels_tsbs_compression.jsonl"
 SETUP = OUT / "compression_setup.json"
 COPIES = {"comp_all": "cpu_comp_all", "comp_24h": "cpu_comp_24h"}
 CONFIGS = ("plain", "comp_all", "comp_24h", "cold")
-_CPU = re.compile(r"\bcpu\b")
+_CPU = re.compile(r"'(?:[^']|'')*'|\bcpu\b")   # literals matched first, then skipped
 
 
 # ----------------------------------------------------------------------------
@@ -107,8 +107,9 @@ class Rewritten:
         self.base, self.table, self.timeout_s, self.name = base, table, base.timeout_s, "hot"
 
     def run(self, sql: str):
-        out, n = _CPU.subn(self.table, sql, count=1)
-        assert n == 1, sql[:120]
+        hits = [m for m in _CPU.finditer(sql) if not m.group().startswith("'")]
+        assert hits, sql[:120]
+        out = sql[:hits[0].start()] + self.table + sql[hits[0].end():]
         return self.base.run(out)
 
 

@@ -206,6 +206,14 @@ def _scanned_rows(ast: exp.Expression, ctx: DatasetContext) -> int:
     return sum(ctx.table_rows.get(n, 0) for n in names) or max(ctx.table_rows.values(), default=1)
 
 
+def _nested(ast: exp.Expression) -> bool:
+    """Shapes the generators never produce, whose filters may sit outside the outermost WHERE."""
+    if not isinstance(ast, exp.Select):
+        return True
+    return ast.find(exp.With, exp.Subquery, exp.Union) is not None or \
+        any(i.args.get("query") is not None for i in ast.find_all(exp.In))
+
+
 def extract_features(sql: str, ctx: DatasetContext, dialect: str = "postgres",
                      has_supporting_index: int = 0) -> dict:
     """Parse once, read the ORIGINAL AST (canonicalize works on a copy)."""
@@ -214,6 +222,8 @@ def extract_features(sql: str, ctx: DatasetContext, dialect: str = "postgres",
     where = select.args.get("where") if select is not None else ast.find(exp.Where)
 
     lower, upper, has_tf, fallback = extract_temporal(where, ctx)
+    if _nested(ast):
+        fallback = 1   # CTE / subquery / UNION: only the outermost WHERE is read, so the window may be wrong
     lower = max(lower, ctx.data_start)
     upper = min(upper, ctx.simulated_now)
     span_h = max(0.0, (upper - lower).total_seconds() / 3600.0)

@@ -32,7 +32,7 @@ MONO_COLD = {"time_range_span_hours": +1, "log_est_rows_scanned": +1, "estimated
 # ----------------------------------------------------------------------------
 def tier_xy(df: pd.DataFrame, tier: str, with_index: bool = True):
     """X, y(ln ms) for one tier. Hot also gets the with-index labels (has_supporting_index=1)."""
-    ok = ~df.mismatch.fillna(False)
+    ok = ~df.mismatch.eq(True)
     sub = df[ok & df[f"y_{tier}"].notna()]
     if tier == "hot":
         sub = sub[sub.eligible]
@@ -235,7 +235,9 @@ def b_structure_lookup(train_val, R):
 # A query with no GROUP BY and no aggregate call reads raw rows (a point lookup or a bounded
 # window): on the hot tier it costs a few ms, the same order as parsing it for the router, so the
 # router gains nothing on it and pays ~1 ms. This check runs on the SQL text before any parse.
-_AGGREGATING = re.compile(r"\bgroup\s+by\b|\b(?:count|sum|avg|min|max|stddev\w*|var\w*|percentile_\w+|quantile\w*)\s*\(",
+_AGGREGATING = re.compile(r"\bgroup\s+by\b|\bselect\s+distinct\b|\b(?:count|sum|avg|min|max|stddev\w*|var\w*|"
+                          r"percentile_\w+|quantile\w*|approx_\w+|\w+_agg|first|last|median|mode|bool_and|bool_or|"
+                          r"every|histogram\w*|corr|covar_\w+|regr_\w+|entropy|kurtosis|skewness)\s*\(",
                           re.IGNORECASE)
 
 

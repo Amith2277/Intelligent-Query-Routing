@@ -6,6 +6,7 @@ is appended to a JSONL file, and a restart skips what is already there.
 from __future__ import annotations
 
 import gc
+import datetime as _dt
 import hashlib
 import json
 import math
@@ -110,10 +111,15 @@ def fingerprint(rows) -> str:
     for r in rows:
         cells = []
         for j, v in enumerate(r):
-            if _is_num(v):
+            if isinstance(v, Decimal) and v.is_finite() and v.as_tuple().exponent >= 0:
+                cells.append(str(int(v)))          # NUMERIC with scale 0 (PG sum of integers) == an integer
+            elif _is_num(v):
                 x = float(v)
                 sums[j] = sums.get(j, 0.0) + (0.0 if math.isnan(x) else x)
                 cells.append("#")
+            elif isinstance(v, _dt.datetime):     # the same instant hashes the same with or without a zone
+                cells.append((v.replace(tzinfo=_dt.timezone.utc) if v.tzinfo is None
+                              else v.astimezone(_dt.timezone.utc)).isoformat())
             elif hasattr(v, "isoformat"):
                 cells.append(v.isoformat())
             else:

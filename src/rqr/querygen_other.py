@@ -23,6 +23,11 @@ LONDON_SHAPES = {
 L_BUCKETS = [("30 minutes", 1800), ("1 hour", 3600), ("6 hours", 21600), ("1 day", 86400)]
 
 
+def _lit(v) -> str:
+    """SQL string literal with quotes doubled, never an identifier."""
+    return "'" + str(v).replace("'", "''") + "'"
+
+
 def _ts(dt: datetime) -> str:
     return f"TIMESTAMPTZ '{dt.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S}+00'"
 
@@ -62,7 +67,7 @@ class LondonQueryGenerator:
         if dialect == "duckdb":
             parts.append(f"{p}dt BETWEEN DATE '{lo:%Y-%m-%d}' AND DATE '{hi:%Y-%m-%d}'")
         if ents:
-            parts.append(f"{p}meter_id IN ({', '.join(repr(e) for e in ents)})")
+            parts.append(f"{p}meter_id IN ({', '.join(_lit(e) for e in ents)})")
         if thr is not None:
             parts.append(f"{p}kwh > {thr}")
         return " AND ".join(parts)

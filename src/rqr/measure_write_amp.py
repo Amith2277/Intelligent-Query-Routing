@@ -116,24 +116,29 @@ def main():
     day2, n2 = csv_of(cold, d2_lo, end)
     print(f"preload {n1:,} rows, timed load {n2:,} rows; {a.warmup} warm-up + {a.reps} measured passes", flush=True)
 
-    rng = random.Random(a.seed)
-    for w in range(a.warmup):
-        for cands in rng.sample(CONFIGS, len(CONFIGS)):
-            run_once(pg, ctx, day1, day2, n2, cands)
-        print(f"  warm-up pass {w + 1} done", flush=True)
+    try:
+        rng = random.Random(a.seed)
+        for w in range(a.warmup):
+            for cands in rng.sample(CONFIGS, len(CONFIGS)):
+                run_once(pg, ctx, day1, day2, n2, cands)
+            print(f"  warm-up pass {w + 1} done", flush=True)
 
-    runs = {NAME(c): [] for c in CONFIGS}
-    orders = []
-    for rep in range(a.reps):
-        order = rng.sample(CONFIGS, len(CONFIGS))
-        orders.append([NAME(c) for c in order])
-        for cands in order:
-            runs[NAME(cands)].append(run_once(pg, ctx, day1, day2, n2, cands))
-        print(f"  pass {rep + 1}/{a.reps}: " + "  ".join(
-            f"{NAME(c)} {runs[NAME(c)][-1]['rows_per_s']:,.0f}" for c in CONFIGS), flush=True)
-
-    with pg.cursor() as c:
-        c.execute("DROP TABLE IF EXISTS scratch_cpu CASCADE")
+        runs = {NAME(c): [] for c in CONFIGS}
+        orders = []
+        for rep in range(a.reps):
+            order = rng.sample(CONFIGS, len(CONFIGS))
+            orders.append([NAME(c) for c in order])
+            for cands in order:
+                runs[NAME(cands)].append(run_once(pg, ctx, day1, day2, n2, cands))
+            print(f"  pass {rep + 1}/{a.reps}: " + "  ".join(
+                f"{NAME(c)} {runs[NAME(c)][-1]['rows_per_s']:,.0f}" for c in CONFIGS), flush=True)
+    finally:                                  # a failed run must not leave the scratch hypertable behind
+        try:
+            pg.rollback()
+        except Exception:
+            pass
+        with pg.cursor() as c:
+            c.execute("DROP TABLE IF EXISTS scratch_cpu CASCADE")
 
     base = runs["none"]
     paired = {k: [(1 - r["rows_per_s"] / b["rows_per_s"]) * 100 for r, b in zip(v, base)] for k, v in runs.items() if k != "none"}

@@ -56,7 +56,7 @@ def build_universe(df: pd.DataFrame, ctx):
     keep = []
     for name in ("steady", "incident_burst", "recovery"):
         p = pools[name]
-        ok = (~p.mismatch.fillna(False)) & p.y_cold.notna() & ((~p.eligible) | p.y_hot.notna())
+        ok = (~p.mismatch.eq(True)) & p.y_cold.notna() & ((~p.eligible) | p.y_hot.notna())
         keep.append(p[ok].assign(_phase_pool=name))
     S = pd.concat(keep).reset_index(drop=True)
     S["match"] = [matching(r, ctx) for r in S.to_dict("records")]
@@ -206,9 +206,11 @@ def recovery(res, window=200, tol=0.10):
     kern = np.ones(window)
     R = np.convolve(c, kern, "valid") / np.convolve(o, kern, "valid")       # R[t] covers queries t..t+window-1
     R = np.concatenate([np.full(window - 1, np.nan), R])                    # align to the last query of the window
-    start = int(np.argmax(ph == "incident_burst"))
     steady_idx = np.where(ph == "steady")[0]
     r0 = float(np.nanmedian(R[steady_idx[len(steady_idx) // 3:]]))
+    if not (ph == "incident_burst").any():
+        return r0, None, R                                                   # no incident: recovery undefined
+    start = int(np.argmax(ph == "incident_burst"))
     ok = R <= (1 + tol) * r0
     rec = None
     for t in range(start, len(R) - window):

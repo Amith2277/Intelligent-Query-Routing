@@ -135,9 +135,28 @@ def load_context(dataset: str) -> DatasetContext:
         hot_min_time=datetime.fromisoformat(d["hot_min_time"]) if d["hot_min_time"] else None)
 
 
-def get_context(dataset: str) -> DatasetContext:
-    """Cached context; computes and saves it from the live tiers if missing."""
-    if not (OUT / f"ctx_{dataset}.json").exists():
-        cold, pg = open_cold(), open_pg()
-        save_context(build_context(dataset, cold, pg))
+def _cold_bounds(dataset: str):
+    """(min time, max time, main-table rows) from the cold tier, or None if it cannot be read."""
+    s = SPEC[dataset]
+    try:
+        cold = open_cold()
+        lo, hi = cold.execute(f"SELECT min({s['time_col']}), max({s['time_col']}) FROM {s['main_table']}").fetchone()
+        n = cold.execute(f"SELECT count(*) FROM {s['main_table']}").fetchone()[0]
+        return _as_dt(lo), _as_dt(hi), int(n)
+    except Exception:
+        return None
+
+
+def get_context(dataset: str, verify: bool = True) -> DatasetContext:
+    """Cached context. Computed from the live tiers if missing, and rebuilt if the cold tier no longer
+    matches it (data reloaded since). If the cold tier cannot be read, the cache is used as is."""
+    p = OUT / f"ctx_{dataset}.json"
+    if p.exists():
+        ctx = load_context(dataset)
+        live = _cold_bounds(dataset) if verify else None
+        if live is None or live == (ctx.data_start, ctx.simulated_now, ctx.table_rows.get(SPEC[dataset]["main_table"])):
+            return ctx
+        print(f"[context] {p.name} is stale (cache {ctx.data_start}..{ctx.simulated_now}, "
+              f"cold tier {live[0]}..{live[1]}); rebuilding", flush=True)
+    save_context(build_context(dataset, open_cold(), open_pg()))
     return load_context(dataset)

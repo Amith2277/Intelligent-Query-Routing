@@ -82,7 +82,7 @@ def _ts(dt: datetime) -> str:
 
 
 def _host_list(hosts):
-    return ", ".join(f"'{h}'" for h in hosts)
+    return ", ".join("'" + str(h).replace("'", "''") + "'" for h in hosts)
 
 
 class TsbsQueryGenerator:

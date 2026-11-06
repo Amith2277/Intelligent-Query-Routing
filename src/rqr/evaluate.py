@@ -306,7 +306,8 @@ def main():
     ctx = get_context("tsbs")
     ss = steady_state(tsbs, a.seeds, ctx)
     res["steady"] = dict(bootstrap=ss["bootstrap"], qerror=ss["qerror"], n_test=ss["n_test"], censored=ss["censored"],
-                         overhead_charged=ss["overhead_table"].to_dict("records"), bootstrap_charged=ss["bootstrap_charged"])
+                         overhead_charged=ss["overhead_table"].to_dict("records"), bootstrap_charged=ss["bootstrap_charged"],
+                         table=ss["table"].to_dict("records"), vs_static=ss["vs_static"])
     out.append(f"## 1. TSBS steady state (test split, {ss['n_test']} routable queries; {ss['n_ineligible']} of {ss['n_test_all']} "
                f"test queries are ineligible and go to cold by rule)\n\nMean ± sd over {a.seeds} seeds. latency_ratio = total chosen latency / oracle.\n")
     out.append(md(ss["table"]))

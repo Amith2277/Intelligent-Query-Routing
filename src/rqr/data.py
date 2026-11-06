@@ -80,7 +80,7 @@ def load_dataset(dataset: str, pools=("main", "burst", "recov")) -> pd.DataFrame
 
 def routable(df: pd.DataFrame) -> pd.DataFrame:
     """Eligible queries with a usable label on BOTH tiers (the router's decision set)."""
-    m = df.eligible & df.y_hot.notna() & df.y_cold.notna() & ~df.mismatch.fillna(False)
+    m = df.eligible & df.y_hot.notna() & df.y_cold.notna() & ~df.mismatch.eq(True)
     return df[m].copy()
 
 
