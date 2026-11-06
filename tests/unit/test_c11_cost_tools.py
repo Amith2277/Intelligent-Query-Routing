@@ -1,5 +1,5 @@
 """C11 Cost tools & alternate baselines (rqr.measure_write_amp, rqr.compression_baseline, rqr.bucket_test,
-rqr.fix_bucket_sql, rqr.cold_delay), the parts that need no database (table cleanup is checked live in tests/db).
+rqr.fix_bucket_sql, rqr.cold_delay, rqr.cold_calibrate), the parts that need no database (table cleanup is checked live in tests/db).
 
 Threats: the compressed-copy rewrite touching more than the table name; the bucket rewrite failing on
 either SQL form; the pool migration not being idempotent or touching sql_pg; the bootstrap interval
@@ -125,3 +125,44 @@ def test_cold_delay_formula():
     assert d[0] == pytest.approx(10 * (1 + 1 + 1) + 10.0)                # 1 MB at 100 MB/s = 10 ms
     assert d[1] == pytest.approx(10 * (1 + math.ceil(5 / P) + math.ceil(36 / P)))
     assert delay_ms(rs, 10.0, 100.0, coalesced=True)[1] == pytest.approx(10 * (1 + math.ceil(5 / P) + math.ceil(9 / P)))
+
+
+# ----------------------------------------------------------------------------
+# cold_calibrate (delayed HTTP file server used to check the cold_delay model)
+# ----------------------------------------------------------------------------
+def test_parse_range_handles_all_three_forms():
+    from rqr.cold_calibrate import parse_range
+    assert parse_range(None, 100) is None
+    assert parse_range("bytes=10-19", 100) == (10, 19)
+    assert parse_range("bytes=90-", 100) == (90, 99)
+    assert parse_range("bytes=-8", 100) == (92, 99)                # Parquet footer read
+    assert parse_range("bytes=95-500", 100) == (95, 99)            # clipped to the file
+
+
+def test_delay_server_serves_ranges_and_charges_the_round_trip(tmp_path):
+    """Threat: the calibration server returning wrong bytes, not delaying, or miscounting requests."""
+    import time
+    import urllib.request
+    from rqr.cold_calibrate import DelayServer
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "f.bin").write_bytes(bytes(range(256)) * 4)
+    (tmp_path / "secret.txt").write_text("x")
+    srv = DelayServer(tmp_path / "d")
+    try:
+        url = f"http://127.0.0.1:{srv.port}/f.bin"
+        req = urllib.request.Request(url, headers={"Range": "bytes=10-19"})
+        with urllib.request.urlopen(req) as r:
+            assert r.status == 206 and r.read() == bytes(range(10, 20))
+            assert r.headers["Content-Range"] == "bytes 10-19/1024"
+        assert srv.reset()["requests"] == 1
+        srv.set(50.0, float("inf"))
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD")) as r:
+            assert r.headers["Content-Length"] == "1024"
+        assert time.perf_counter() - t0 >= 0.05
+        s = srv.reset()
+        assert (s["requests"], s["gets"], s["bytes"]) == (1, 0, 0)
+        with pytest.raises(urllib.error.HTTPError):               # nothing outside the served root
+            urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/../secret.txt")
+    finally:
+        srv.close()

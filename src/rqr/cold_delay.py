@@ -119,11 +119,33 @@ def score(df) -> dict:
     return R, pol
 
 
+def calibrated_scenarios(path=None) -> list:
+    """Scenarios corrected by the measured remote reads of rqr.cold_calibrate (out/cold_calibrate.json):
+
+      round trips only  : beta * model, beta = measured (remote - remote with no delay) / model at that RTT
+      + HTTP overhead   : the above + the measured per-shape cost of reading over HTTP at all (remote with no
+                          delay - local); an upper bound, since part of it is the Python test server
+    """
+    c = json.loads((path or OUT / "cold_calibrate.json").read_text())
+    q = pd.DataFrame(c["queries"])
+    alpha = q[q.scenario == "HTTP, no delay"].groupby("shape").added_ms.median().to_dict()
+    out = [("HTTP overhead only (RTT 0)", 0.0, math.inf, False, 1.0, alpha)]
+    for s in c["summary"]:
+        if not s["scenario"].startswith("RTT"):
+            continue
+        rtt = float(s["scenario"].split()[1])
+        bw = float(s["scenario"].split(", ")[1].split()[0])
+        beta = float(s["rtt_part / model (median)"])
+        out += [(f"RTT {rtt:g} ms, {bw:g} MB/s, round trips x{beta:.2f}", rtt, bw, False, beta, {}),
+                (f"RTT {rtt:g} ms, {bw:g} MB/s, round trips x{beta:.2f} + HTTP overhead", rtt, bw, False, beta, alpha)]
+    return out
+
+
 def main():
-    """No calibration against a real delayed read is done here: that needs DuckDB's httpfs extension
-    (not installed) and a local HTTP server with injected latency."""
+    """--calibrated re-scores with the delay corrected by the measured remote reads (see calibrated_scenarios)."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--splits", type=int, default=10)
+    ap.add_argument("--calibrated", action="store_true")
     a = ap.parse_args()
     tsbs = load_dataset("tsbs")
     rg, cols = row_groups()
@@ -135,8 +157,11 @@ def main():
     res = dict(model=dict(P=P, formula="RTT*(1+ceil(files/P)+ceil(chunks/P)) + bytes/BW; coalesced: row groups instead of chunks"),
                read_set=rs.describe().to_dict(), scenarios=[])
     fixed_rows, boot_rows, split_rows = [], [], []
-    for label, rtt, bw, co in SCENARIOS:
+    shape = main_q.set_index("qid").shape_id
+    for label, rtt, bw, co, *cal in (calibrated_scenarios() if a.calibrated else SCENARIOS):
         d = pd.Series(delay_ms(rs, rtt, bw, co), index=rs.index)
+        if cal:                                          # (beta, per-shape fixed HTTP cost)
+            d = d * cal[0] + shape.reindex(rs.index).map(cal[1]).fillna(0.0).astype(float)
         df = with_delay(tsbs, d)
         R, pol = score(df)
         hot_best = float((R.y_hot < R.y_cold).mean())
@@ -177,7 +202,11 @@ def main():
     ft, bt, st = pd.DataFrame(fixed_rows), pd.DataFrame(boot_rows), pd.DataFrame(split_rows)
     res.update(fixed=ft.to_dict("records"), bootstrap=bt.to_dict("records"), splits=st.to_dict("records"))
     q = rs.describe().T[["mean", "50%", "max"]]
-    out = ["# Cold tier on simulated object storage (TSBS)\n",
+    sfx = "_calibrated" if a.calibrated else ""
+    out = ["# Cold tier on simulated object storage (TSBS)" + (", delay calibrated on real remote reads" if a.calibrated else "") + "\n",
+           *(["Delay = model x beta (measured round-trip factor at that RTT, out/cold_calibrate.json), optionally plus "
+              "the measured per-shape cost of reading over HTTP at all (an upper bound: part of it is the Python test server).\n"]
+             if a.calibrated else []),
            "Model, not measurement: the measured local cold labels plus "
            f"RTT x (1 + ceil(files/{P}) + ceil(column chunks/{P})) + bytes / bandwidth (`coalesced`: row groups instead of "
            "column chunks), with the read set taken from the "
@@ -188,8 +217,8 @@ def main():
            "`hot_is_faster` = share of routable test queries where the hot tier wins.\n", md(ft),
            "\n## Fixed split: paired bootstrap, router minus baseline\n", md(bt),
            f"\n## {a.splits} re-drawn splits\n", md(st)]
-    (OUT / "cold_delay.json").write_text(json.dumps(res, indent=1, default=float))
-    (OUT / "cold_delay.md").write_text("\n".join(out) + "\n")
+    (OUT / f"cold_delay{sfx}.json").write_text(json.dumps(res, indent=1, default=float))
+    (OUT / f"cold_delay{sfx}.md").write_text("\n".join(out) + "\n")
     print("\n".join(out))
 
 
