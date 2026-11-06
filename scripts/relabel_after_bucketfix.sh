@@ -3,7 +3,7 @@
 # analysis. Same stages as scripts/04_labels.sh minus build_pools: the existing pools, splits and
 # qids are kept. Every label stage is resumable, so rerunning this continues where it stopped.
 #
-# The October labels were already moved to out/replaced_labels_* (copy in out/backup_pre_bucketfix);
+# The October labels were already moved to out/_archive/replaced_labels_* (copy in out/_archive/backup_pre_bucketfix);
 # this script never moves or deletes labels. Run inside tmux, laptop plugged in:
 #     sudo pg_ctlcluster 16 main status || sudo pg_ctlcluster 16 main start
 #     bash scripts/relabel_after_bucketfix.sh 2>&1 | tee -a out/relabel_v6.log
