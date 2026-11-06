@@ -1,9 +1,9 @@
 """C11 Cost tools & alternate baselines (rqr.measure_write_amp, rqr.compression_baseline, rqr.bucket_test,
-rqr.fix_bucket_sql), the parts that need no database (table cleanup is checked live in tests/db).
+rqr.fix_bucket_sql, rqr.cold_delay), the parts that need no database (table cleanup is checked live in tests/db).
 
 Threats: the compressed-copy rewrite touching more than the table name; the bucket rewrite failing on
 either SQL form; the pool migration not being idempotent or touching sql_pg; the bootstrap interval
-helper being wrong.
+helper being wrong; the simulated object-storage read set ignoring partition, row-group or column pruning.
 """
 from __future__ import annotations
 
@@ -79,3 +79,49 @@ def test_write_amp_bootstrap_interval():
     assert boot_ci([5.0] * 8) == [5.0, 5.0]
     lo, hi = boot_ci(list(np.linspace(0, 10, 8)))
     assert 0 <= lo <= 5 <= hi <= 10
+
+
+# ----------------------------------------------------------------------------
+# cold_delay (simulated object storage)
+# ----------------------------------------------------------------------------
+def _rg():
+    import pandas as pd
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 8, 1, tzinfo=timezone.utc)
+    rows = []
+    for day in range(2):
+        for g in range(4):                       # 4 time-sorted row groups of 6 h per daily file
+            lo = t0 + timedelta(days=day, hours=6 * g)
+            rows.append(dict(file_name=f"cpu/dt=2026-08-0{day + 1}/data_0.parquet", row_group_id=g,
+                             dt=f"2026-08-0{day + 1}", t_min=lo, t_max=lo + timedelta(hours=6) - timedelta(seconds=1),
+                             time=100.0, hostname=200.0, usage_user=1000.0, usage_idle=1000.0))
+    return pd.DataFrame(rows), ["hostname", "time", "usage_idle", "usage_user"]
+
+
+def test_cold_read_set_prunes_partitions_row_groups_and_columns():
+    import pandas as pd
+    from rqr.cold_delay import read_set
+    rg, cols = _rg()
+    q = pd.Series(dict(lo="2026-08-01T07:00:00+00:00", hi="2026-08-01T13:00:00+00:00",
+                       sql_duck="SELECT max(usage_user) FROM cpu WHERE time >= TIMESTAMPTZ '2026-08-01 07:00:00+00'"))
+    r = read_set(q, rg, cols)
+    assert (r["files"], r["row_groups"], r["columns"], r["chunks"]) == (1, 2, 2, 4)   # 06-12 h and 12-18 h; usage_user + time
+    assert r["bytes"] == 2 * (1000 + 100)
+    star = q.copy()
+    star["sql_duck"] = "SELECT * FROM cpu WHERE time >= TIMESTAMPTZ '2026-08-01 07:00:00+00'"
+    assert read_set(star, rg, cols)["columns"] == 4
+    span = q.copy()
+    span["hi"] = "2026-08-02T01:00:00+00:00"
+    assert read_set(span, rg, cols)["files"] == 2
+
+
+def test_cold_delay_formula():
+    import math
+    import pandas as pd
+    from rqr.cold_delay import P, delay_ms
+    rs = pd.DataFrame(dict(files=[1, 5], row_groups=[2, 9], chunks=[4, 36], bytes=[1e6, 0.0]))
+    assert delay_ms(rs, 0.0, math.inf).tolist() == [0.0, 0.0]
+    d = delay_ms(rs, 10.0, 100.0)
+    assert d[0] == pytest.approx(10 * (1 + 1 + 1) + 10.0)                # 1 MB at 100 MB/s = 10 ms
+    assert d[1] == pytest.approx(10 * (1 + math.ceil(5 / P) + math.ceil(36 / P)))
+    assert delay_ms(rs, 10.0, 100.0, coalesced=True)[1] == pytest.approx(10 * (1 + math.ceil(5 / P) + math.ceil(9 / P)))
