@@ -1,4 +1,4 @@
-"""C09 Evaluation & robustness (rqr.evaluate, rqr.robustness, rqr.compression_baseline analysis helpers).
+"""C09 Evaluation & robustness (rqr.evaluate, rqr.robustness, rqr.rule_baseline, rqr.compression_baseline analysis helpers).
 
 Threats: re-splitting that touches the drift pools or loses stratification; frames that mix pools;
 decision overhead charged to the wrong policies or classes; win/tie/loss verdicts inverted;
@@ -98,3 +98,13 @@ def test_compression_bootstrap_is_zero_for_identical_policies():
     from rqr.compression_baseline import boot
     a = np.arange(1.0, 101.0)
     assert boot(a, a, a) == (0.0, 0.0)
+
+
+def test_point_rule_sends_only_point_lookups_hot():
+    """Model-free hybrid baseline (rqr.rule_baseline): text check only, no features or model."""
+    from rqr.rule_baseline import point_rule
+    R = pd.DataFrame({"sql_pg": ["SELECT * FROM cpu WHERE hostname = 'h1' ORDER BY time DESC LIMIT 5",
+                                 "SELECT max(usage_user) FROM cpu WHERE time > now() - interval '1 hour'",
+                                 "SELECT hostname, avg(usage_user) FROM cpu GROUP BY hostname",
+                                 "SELECT DISTINCT hostname FROM cpu"]})
+    assert point_rule(R).tolist() == [True, False, False, False]

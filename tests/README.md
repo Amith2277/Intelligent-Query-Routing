@@ -51,7 +51,7 @@ as its own pytest process, which `scripts/run_tests.sh` handles.
 | C06 | Measurement harness | `harness`, `label` | `test_c06_harness` | | `test_c06_harness_live` | |
 | C07 | Label loading | `data` | `test_c07_labels` | `test_c07_label_artifacts` | | |
 | C08 | Models & baselines | `models` | `test_c08_models` | | | |
-| C09 | Evaluation & robustness | `evaluate`, `robustness`, `compression_baseline` (analysis) | `test_c09_evaluation` | `test_c09_result_artifacts` | | |
+| C09 | Evaluation & robustness | `evaluate`, `robustness`, `rule_baseline`, `compression_baseline` (analysis) | `test_c09_evaluation` | `test_c09_result_artifacts` | | |
 | C10 | Drift replay & index advisor | `drift`, `candidates` | `test_c10_drift_advisor` | (in `test_c09_result_artifacts`) | | |
 | C11 | Cost tools & alternate baselines | `measure_write_amp`, `compression_baseline`, `bucket_test`, `fix_bucket_sql` | `test_c11_cost_tools` | | `test_c11_db_cleanup` | |
 | C12 | End to end | whole pipeline | | | | `test_c12_synthetic_pipeline` |

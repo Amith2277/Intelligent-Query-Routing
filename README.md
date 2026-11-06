@@ -135,5 +135,5 @@ All modules live in `src/rqr/`; tests in `tests/`.
 | `build_pools.py`, `splits.py`, `data.py` | pools, features, splits, label joins |
 | `models.py`, `evaluate.py` | regressors, baselines, metrics, all routing experiments |
 | `candidates.py`, `drift.py`, `scheduler.py`, `measure_write_amp.py` | indexes, advisor, drift replay, write amplification |
-| `robustness.py`, `compression_baseline.py`, `bucket_test.py` | re-drawn splits, transfer uncertainty, out-of-range queries; TimescaleDB compression baseline; DuckDB bucketing timing |
+| `robustness.py`, `rule_baseline.py`, `compression_baseline.py`, `bucket_test.py` | re-drawn splits, transfer uncertainty, out-of-range queries; model-free point-lookup rules vs the router; TimescaleDB compression baseline; DuckDB bucketing timing |
 | `tests/` | component test suite, run with `bash scripts/run_tests.sh {unit,data,db,e2e,all}`; see `tests/README.md` |
