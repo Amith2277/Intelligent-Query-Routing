@@ -128,6 +128,7 @@ All modules live in `src/rqr/`; tests in `tests/`.
 | File | Role |
 |---|---|
 | `diagnose.py`, `validate_queries.py`, `validate_features.py` | regret breakdown of the router; authenticity/usefulness checks of the query workload; validation of the labels and the 19 features |
+| `review_checks.py` | read-only checks from the 11 Nov review: variant chosen per split, per-query accuracy vs total latency, drift with bootstrap intervals, router vs classifier with equal training data |
 | `features.py` | 19-feature sqlglot extractor, canonical templates |
 | `querygen.py`, `querygen_other.py` | TSBS (8 shapes), London (8), TPC-H (5) generators, dual-dialect SQL |
 | `harness.py`, `label.py` | measurement harness (timeouts, repeats, canaries, fingerprints, resume) and CLI |
