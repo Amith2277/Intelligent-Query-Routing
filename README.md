@@ -149,7 +149,8 @@ bash scripts/dashboard.sh --no-exec  # routing only, never touches the databases
 ```
 
 - **Results:** charts and tables drawn from the files in `out/`.
-- **Query demo:** paste a SELECT on the TSBS data to see its 19 features, the bypass check, both
+- **Query demo:** choose TSBS, London or TPC-H (each has its own router, trained on that dataset's
+  labels), then paste a SELECT to see its 19 features, the bypass check, both
   predicted latencies, the routing decision and the features that drove it (SHAP values).
   Optionally run it on both tiers. Only single plain SELECT statements are accepted, and the
   server listens on 127.0.0.1 only.

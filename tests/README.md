@@ -55,7 +55,7 @@ as its own pytest process, which `scripts/run_tests.sh` handles.
 | C10 | Drift replay & index advisor | `drift`, `candidates` | `test_c10_drift_advisor` | (in `test_c09_result_artifacts`) | | |
 | C11 | Cost tools & alternate baselines | `measure_write_amp`, `compression_baseline`, `bucket_test`, `fix_bucket_sql`, `cold_delay`, `cold_calibrate` | `test_c11_cost_tools` | | `test_c11_db_cleanup` | |
 | C12 | End to end | whole pipeline | | | | `test_c12_synthetic_pipeline` |
-| C13 | Dashboard (results view, query demo) | `dashboard`, `dashboard_static/index.html` | `test_c13_dashboard` | `test_c13_dashboard_results` | | |
+| C13 | Dashboard (results view, query demo) | `dashboard`, `dashboard_static/index.html` | `test_c13_dashboard` | `test_c13_dashboard_results`, `test_c13_dashboard_datasets` | | |
 
 ## Golden files
 

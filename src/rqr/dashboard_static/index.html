@@ -223,13 +223,20 @@ pre.sql { background: var(--code-bg); border: 1px solid var(--border); border-ra
 
   <!-- ======================= QUERY DEMO ======================= -->
   <section class="panel" id="panel-demo" role="tabpanel">
-    <p class="intro">Paste a TSBS query (table <code>cpu</code>, joined to <code>tags</code> if needed) or pick a test query
-      the router never trained on. The router extracts 19 features, checks whether the hot tier holds the data, and
-      predicts the latency on each tier. <span id="demoInfo"></span></p>
+    <p class="intro">Choose a dataset, then paste a query on it or pick a test query the router never trained on.
+      The router extracts 19 features, checks whether the hot tier holds the data, and predicts the latency on each
+      tier. <span id="demoInfo"></span></p>
+    <p class="note" id="demoScore" style="margin:0 0 16px"></p>
     <div class="demo">
       <div>
         <div class="card">
-          <label class="f" for="ex">Example (test split, never used for training)</label>
+          <label class="f" for="ds">Dataset (each has its own router)</label>
+          <select id="ds">
+            <option value="tsbs">TSBS (server metrics)</option>
+            <option value="london">London (smart meters)</option>
+            <option value="tpch">TPC-H (orders)</option>
+          </select>
+          <label class="f" for="ex" style="margin-top:14px">Example (test split, never used for training)</label>
           <select id="ex"><option>Loading…</option></select>
           <label class="f" for="sql" style="margin-top:14px">SQL (PostgreSQL dialect)</label>
           <textarea id="sql" spellcheck="false"></textarea>
@@ -599,22 +606,38 @@ function drawResults(R) {
 let EX = [], READY = false, EXEC = false;
 const status = (t, cls = "") => { const el = $("#status"); el.className = "status-line " + cls; el.textContent = t; };
 
+/* DS = chosen dataset; GEN counts dataset switches, so a reply for the previous dataset is dropped */
+let DS = "tsbs", GEN = 0;
+const placeholderOut = '<div class="card placeholder">Choose an example or write a query, then press <b>Route query</b>.</div>';
+
 async function initDemo() {
+  const gen = ++GEN;
+  DS = $("#ds").value; READY = false; LAST = null; EX = [];
+  $("#sql").value = ""; $("#ex").innerHTML = "<option>Loading…</option>"; $("#demoInfo").textContent = ""; $("#demoScore").textContent = "";
+  $("#out").innerHTML = placeholderOut; $("#featCard").hidden = true; $("#routeBtn").disabled = false; $("#runBtn").disabled = false;
   for (let i = 0; i < 120; i++) {
     try {
-      const s = await api("/api/status");
+      const s = await api(`/api/status?dataset=${DS}`);
+      if (gen !== GEN) return;
       READY = true; EXEC = s.exec_enabled;
-      $("#demoInfo").textContent = `Router variant ${s.variant}, margin ${s.delta >= 0 ? "+" : ""}${s.delta.toFixed(2)} (ln ms). Data ${s.data_start.slice(0, 10)} to ${s.simulated_now.slice(0, 10)}; the hot tier holds data from ${s.hot_min_time ? s.hot_min_time.slice(0, 16).replace("T", " ") : "?"}.`;
+      $("#demoInfo").innerHTML = `Tables: ${s.tables.map(t => `<code>${esc(t)}</code>`).join(", ")}. Router variant ${esc(s.variant)}, margin ${s.delta >= 0 ? "+" : ""}${s.delta.toFixed(2)} (ln ms). Data ${s.data_start.slice(0, 10)} to ${s.simulated_now.slice(0, 10)}; the hot tier holds data from ${s.hot_min_time ? s.hot_min_time.slice(0, 16).replace("T", " ") : "?"}.`;
+      const t = s.test_score;
+      if (t) $("#demoScore").textContent = `This router on its own ${t.n} routable test queries: latency ratio ${f3(t.router)}, against ${f3(t.static)} for the static recency rule (1.000 is perfect, one seed). The hot tier is faster for ${(t.hot_faster * 100).toFixed(0)}% of them.`
+        + (DS === "tsbs" ? "" : " This router is trained on this dataset's own labels; the TSBS router does not transfer to it without them.")
+        + (DS === "tpch" ? " The static rule is already close to perfect here, so routing has little to gain." : "");
       if (!EXEC) { $("#runBtn").disabled = true; $("#runBtn").title = "Turned off (--no-exec)"; }
       break;
     } catch (e) {
+      if (gen !== GEN) return;
       status(e.message.includes("loading") ? "Loading the router…" : "Query demo unavailable: " + e.message, e.message.includes("loading") ? "" : "err");
       if (!e.message.includes("loading")) return;
       await new Promise(r => setTimeout(r, 1000));
     }
   }
   status("");
-  EX = await api("/api/examples");
+  const examples = await api(`/api/examples?dataset=${DS}`);
+  if (gen !== GEN) return;
+  EX = examples;
   const groups = {};
   EX.forEach((e, i) => (groups[e.shape] = groups[e.shape] || []).push([e, i]));
   $("#ex").innerHTML = `<option value="">Choose an example…</option>` + Object.entries(groups).map(([g, list]) =>
@@ -695,21 +718,31 @@ function renderExec(x) {
 let LAST = null;
 async function route() {
   if (!READY) return;
-  const sql = $("#sql").value;
+  const sql = $("#sql").value, gen = GEN;
   $("#routeBtn").disabled = true; status("Routing…");
-  try { LAST = await api("/api/route", {sql, has_index: $("#idx").checked}); renderRoute(LAST); status(""); }
-  catch (e) { status(e.message, "err"); }
+  try {
+    const r = await api("/api/route", {sql, dataset: DS, has_index: $("#idx").checked});
+    if (gen !== GEN) return;
+    LAST = r; renderRoute(r); status("");
+  }
+  catch (e) { if (gen === GEN) status(e.message, "err"); }
   finally { $("#routeBtn").disabled = false; }
 }
 async function run() {
   if (!READY || !EXEC) return;
   if (!LAST || LAST.sql !== $("#sql").value.trim().replace(/;\s*$/, "")) await route();
   if (!LAST || !LAST.eligible) return;
+  const gen = GEN;
   $("#runBtn").disabled = true; status("Running on both tiers…"); $("#execOut").innerHTML = '<p class="muted">Running…</p>';
-  try { renderExec(await api("/api/execute", {sql: $("#sql").value, has_index: $("#idx").checked})); status(""); }
-  catch (e) { $("#execOut").innerHTML = ""; status(e.message, "err"); }
+  try {
+    const x = await api("/api/execute", {sql: $("#sql").value, dataset: DS, has_index: $("#idx").checked});
+    if (gen !== GEN) return;
+    renderExec(x); status("");
+  }
+  catch (e) { if (gen === GEN) { $("#execOut").innerHTML = ""; status(e.message, "err"); } }
   finally { $("#runBtn").disabled = false; }
 }
+$("#ds").onchange = () => { status(""); initDemo(); };
 $("#routeBtn").onclick = route;
 $("#runBtn").onclick = run;
 $("#idx").onchange = () => { if (LAST) route(); };

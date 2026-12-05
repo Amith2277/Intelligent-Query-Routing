@@ -6,9 +6,10 @@
 Results view: reads the result files the pipeline already wrote (results.json, robustness.json,
 drift_results.json, write_amp.json, ...). Nothing is recomputed; a missing file hides its section.
 
-Query demo (TSBS only): the router is trained the same way as seed 0 of `rqr.evaluate`
-(DualRouter.fit on the fixed train/val split, seed 42, delta tuned on val) and cached in
-out/_dashboard/. For a pasted SELECT it shows the 19 features, the eligibility rule, the
+Query demo (TSBS, London, TPC-H): each dataset has its own router, trained on that dataset's
+labels only (DualRouter.fit on its fixed train/val split, seed 42, delta tuned on val, the same
+way as seed 0 of `rqr.evaluate`; for London and TPC-H this is the "in-domain router" of the
+transfer experiment) and cached in out/_dashboard/. For a pasted SELECT it shows the 19 features, the eligibility rule, the
 point-lookup bypass, both predicted latencies, the decision and the features that drove it.
 If the query is in the labelled pool, the measured labels are shown too. "Run on both tiers"
 times the query on PostgreSQL and DuckDB with the labelling harness (read-only session,
@@ -29,6 +30,7 @@ import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import numpy as np
 
@@ -40,7 +42,14 @@ STATIC = Path(__file__).parent / "dashboard_static"
 CACHE_DIR = OUT / "_dashboard"
 EXEC_TIMEOUT_S = 10.0
 MAX_BODY = 100_000
-DATASET = "tsbs"
+DEFAULT_DATASET = "tsbs"
+# dataset -> label shown, entity column, tables a demo query may read, partitioned (fact) table and its time column
+DEMO = {
+    "tsbs":   dict(title="TSBS (server metrics)", entity="hostname", tables={"cpu", "tags"}, fact=("cpu", "time")),
+    "london": dict(title="London (smart meters)", entity="meter_id", tables={"meter", "meter_info"}, fact=("meter", "ts")),
+    "tpch":   dict(title="TPC-H (orders)", entity="customer key", fact=None,
+                   tables={"orders", "lineitem", "customer", "nation", "region", "part", "partsupp", "supplier"}),
+}
 
 ROUTER = "router (dual LightGBM)"
 BYPASS = "router + point-lookup bypass"
@@ -55,8 +64,8 @@ FEATURE_HELP = {
     "has_group_by": "Has GROUP BY",
     "num_group_keys": "Number of GROUP BY keys",
     "has_time_bucket": "Buckets time (time_bucket / date_trunc)",
-    "has_entity_filter": "Filters on hostname",
-    "entities_filtered": "Number of hosts filtered",
+    "has_entity_filter": "Filters on the entity column (host, meter or customer)",
+    "entities_filtered": "Number of entities filtered",
     "projected_columns_count": "Columns in the SELECT list",
     "num_joins": "Number of joins",
     "has_order_by": "Has ORDER BY",
@@ -277,6 +286,22 @@ def _norm(sql: str) -> str:
     return re.sub(r"\s+", " ", sql.strip().rstrip(";")).strip().lower()
 
 
+def check_tables(sql: str, dataset: str) -> None:
+    """The query must read this dataset's tables and nothing else (no catalogs, no other dataset)."""
+    import sqlglot
+    from sqlglot import exp
+    ast = sqlglot.parse_one(sql, read="postgres")
+    allowed, title = DEMO[dataset]["tables"], DEMO[dataset]["title"]
+    used = list(ast.find_all(exp.Table))
+    if not used:
+        raise QueryRejected(f"The query reads no table. {title} has: {', '.join(sorted(allowed))}.")
+    for t in used:
+        name = ".".join(x for x in (t.db, t.name) if x).lower()
+        if name.removeprefix("public.") not in allowed:
+            raise QueryRejected(f"Table '{name}' is not part of {title}. Its tables are: {', '.join(sorted(allowed))}. "
+                                "Switch the dataset above if the query belongs to another one.")
+
+
 def duck_sql(sql_pg: str, lo, hi) -> str:
     """DuckDB text for a PostgreSQL query: transpiled by sqlglot, plus the hive partition filter on `dt`
     that the query generator adds (without it DuckDB reads every partition)."""
@@ -284,8 +309,9 @@ def duck_sql(sql_pg: str, lo, hi) -> str:
     from sqlglot import exp
     ast = sqlglot.parse_one(sql_pg, read="postgres")
     tables = {t.name.lower(): (t.alias or t.name) for t in ast.find_all(exp.Table)}
-    if "cpu" in tables and lo is not None and hi is not None and ast.args.get("where") is not None:
-        col = f"{tables['cpu']}.dt" if tables["cpu"] != "cpu" else "dt"
+    fact = next((d["fact"][0] for d in DEMO.values() if d["fact"] and d["fact"][0] in tables), None)
+    if fact and lo is not None and hi is not None and ast.args.get("where") is not None:
+        col = f"{tables[fact]}.dt" if tables[fact] != fact else "dt"
         cond = sqlglot.parse_one(f"{col} BETWEEN DATE '{lo:%Y-%m-%d}' AND DATE '{hi:%Y-%m-%d}'", read="duckdb")
         ast.set("where", exp.Where(this=exp.and_(ast.args["where"].this, cond)))
     return ast.sql(dialect="duckdb")
@@ -300,17 +326,22 @@ def _fingerprint_key(paths) -> str:
 
 
 class RouterService:
-    """Trains (or loads) the seed-0 router and answers route / execute requests."""
+    """Trains (or loads) one dataset's seed-0 router and answers route / execute requests."""
 
-    def __init__(self, allow_exec: bool = True, log=print, router=None, ctx=None, df=None):
+    _lock = threading.Lock()   # shared by all datasets: two timed runs must never overlap
+
+    def __init__(self, allow_exec: bool = True, log=print, router=None, ctx=None, df=None,
+                 dataset: str = DEFAULT_DATASET):
         from rqr.common import get_context
         from rqr.data import load_dataset, routable
         from rqr.evaluate import frames
         from rqr.models import DualRouter, default_variant
 
         self.allow_exec = allow_exec
-        self.ctx = ctx or get_context(DATASET, verify=False)
-        self.df = df if df is not None else load_dataset(DATASET)
+        self.dataset = dataset
+        self.ctx = ctx or get_context(dataset, verify=False)
+        self.df = df if df is not None else load_dataset(dataset, pools=("main", "burst", "recov") if dataset == "tsbs"
+                                                         else ("main",))
         train, val, test = frames(self.df)
         self.variant = default_variant()
         if router is None:
@@ -319,16 +350,15 @@ class RouterService:
         self.names = list(self.router.hot.feature_name())
         main = self.df[self.df.pool == "main"] if "pool" in self.df else self.df
         self.by_sql = {_norm(s): r for s, r in zip(main.sql_pg, main.to_dict("records"))}
-        self._lock = threading.Lock()
         self._hot = self._cold = None
 
     # -- model -------------------------------------------------------------
     def _load_or_train(self, DualRouter, train, val, routable, log):
         import joblib
-        key = _fingerprint_key([OUT / f"labels_{DATASET}.jsonl", POOLS / f"{DATASET}_main.jsonl",
+        key = _fingerprint_key([OUT / f"labels_{self.dataset}.jsonl", POOLS / f"{self.dataset}_main.jsonl",
                                 OUT / "router_variant.json"]) + f"-{self.variant}"
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        cache = CACHE_DIR / f"router_{DATASET}.joblib"
+        cache = CACHE_DIR / f"router_{self.dataset}.joblib"
         if cache.exists():
             try:
                 saved = joblib.load(cache)
@@ -337,7 +367,7 @@ class RouterService:
                     return saved["router"]
             except Exception as e:
                 log(f"[dashboard] cache unreadable ({e!r}); retraining")
-        log(f"[dashboard] training the router (variant {self.variant}, seed 42) ...")
+        log(f"[dashboard] training the {self.dataset} router (variant {self.variant}, seed 42) ...")
         t0 = time.time()
         r = DualRouter.fit(train, val, seed=42)
         r.tune_delta(routable(val))
@@ -347,11 +377,23 @@ class RouterService:
 
     def info(self) -> dict:
         main = self.df[self.df.pool == "main"] if "pool" in self.df else self.df
-        return dict(dataset=DATASET, variant=self.variant, delta=float(self.router.delta),
+        return dict(dataset=self.dataset, title=DEMO[self.dataset]["title"], entity=DEMO[self.dataset]["entity"],
+                    tables=sorted(DEMO[self.dataset]["tables"]), test_score=self.test_score(), variant=self.variant, delta=float(self.router.delta),
                     exec_enabled=self.allow_exec, n_pool=int(len(main)),
                     data_start=self.ctx.data_start.isoformat(), simulated_now=self.ctx.simulated_now.isoformat(),
                     hot_min_time=self.ctx.hot_min_time.isoformat() if self.ctx.hot_min_time else None,
                     total_hosts=self.ctx.total_entities, rows=self.ctx.table_rows)
+
+    def test_score(self) -> dict | None:
+        """This router on its own test split: total chosen latency over the oracle, next to the static rule."""
+        from rqr.data import routable
+        from rqr.models import b_static_recency, route_metrics
+        R = routable(self.df[(self.df.pool == "main") & (self.df.split == "test")])
+        if not len(R):
+            return None
+        return dict(n=int(len(R)), router=route_metrics(R, self.router.to_hot(R))["latency_ratio"],
+                    static=route_metrics(R, b_static_recency(R))["latency_ratio"],
+                    hot_faster=float((R.y_hot < R.y_cold).mean()))
 
     def examples(self, per_shape: int = 3) -> list[dict]:
         """Test-split queries with labels on both tiers (the router never trained on them), plus two
@@ -366,6 +408,14 @@ class RouterService:
             for _, r in g.head(per_shape).iterrows():
                 out.append(dict(qid=r.qid, shape=shape, sql=r.sql_pg, label=f"{shape}: {r.qid}",
                                 faster="hot" if r.y_hot < r.y_cold else "cold"))
+        # where hot nearly always wins (London, TPC-H) the picks above can miss the cold-faster side entirely
+        if sum(e["faster"] == "cold" for e in out) < 2:
+            have = {e["qid"] for e in out}
+            cold = R[(R.y_cold < R.y_hot) & ~R.qid.isin(have)]
+            cold = cold.assign(gap=cold.y_hot / cold.y_cold).sort_values("gap", ascending=False)
+            for _, r in cold.head(3).iterrows():
+                out.append(dict(qid=r.qid, shape=r.shape_id, sql=r.sql_pg, label=f"{r.shape_id}: {r.qid}",
+                                faster="cold"))
         inel = test[~test.eligible.astype(bool)].sort_values("qid").head(2)
         for _, r in inel.iterrows():
             out.append(dict(qid=r.qid, shape=r.shape_id, sql=r.sql_pg, label=f"ineligible ({r.shape_id}): {r.qid}",
@@ -375,6 +425,7 @@ class RouterService:
     # -- routing -----------------------------------------------------------
     def route(self, sql: str, has_index: bool = False) -> dict:
         sql = check_select(sql)
+        check_tables(sql, self.dataset)
         t0 = time.perf_counter()
         bypass = is_point_lookup(sql)
         t_text = (time.perf_counter() - t0) * 1000
@@ -541,7 +592,7 @@ def _clean(o):
 
 
 def make_handler(results_fn, service_fn):
-    """results_fn() -> dict; service_fn() -> RouterService or raises (still loading / failed)."""
+    """results_fn() -> dict; service_fn(dataset) -> RouterService or raises (still loading / failed)."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "rqr-dashboard"
@@ -563,14 +614,17 @@ def make_handler(results_fn, service_fn):
             self._send(code, json.dumps(_clean(obj), default=_json_default).encode(), "application/json")
 
         def do_GET(self):
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
             if path in ("/", "/index.html"):
                 return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path == "/api/results":
                 return self._json(200, results_fn())
             if path in ("/api/status", "/api/examples"):
+                dataset = parse_qs(query).get("dataset", [DEFAULT_DATASET])[0]
+                if dataset not in DEMO:
+                    return self._json(400, dict(error="unknown dataset"))
                 try:
-                    svc = service_fn()
+                    svc = service_fn(dataset)
                 except Exception as e:
                     return self._json(503, dict(ready=False, error=str(e)))
                 if path == "/api/status":
@@ -590,10 +644,13 @@ def make_handler(results_fn, service_fn):
             try:
                 body = json.loads(self.rfile.read(n))
                 sql, has_index = str(body.get("sql", "")), bool(body.get("has_index", False))
+                dataset = str(body.get("dataset", DEFAULT_DATASET))
             except (ValueError, AttributeError):
                 return self._json(400, dict(error="bad JSON"))
+            if dataset not in DEMO:
+                return self._json(400, dict(error="unknown dataset"))
             try:
-                svc = service_fn()
+                svc = service_fn(dataset)
             except Exception as e:
                 return self._json(503, dict(error=f"The router is not ready: {e}"))
             try:
@@ -637,7 +694,10 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-exec", action="store_true", help="do not offer running queries on the tiers")
     a = ap.parse_args(argv)
-    service = _Lazy(lambda: RouterService(allow_exec=not a.no_exec))
+    services = {ds: _Lazy(lambda ds=ds: RouterService(allow_exec=not a.no_exec, dataset=ds)) for ds in DEMO}
+
+    def service(dataset):
+        return services[dataset]()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(load_results, service))
     print(f"[dashboard] http://127.0.0.1:{a.port}  (Ctrl+C stops it)", flush=True)
     try:

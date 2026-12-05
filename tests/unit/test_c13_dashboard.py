@@ -207,7 +207,7 @@ def test_drivers_are_sorted_and_signed(svc):
 # ---------------------------------------------------------------- HTTP
 @pytest.fixture
 def server(svc, out_dir):
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), d.make_handler(lambda: d.load_results(out_dir), lambda: svc))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), d.make_handler(lambda: d.load_results(out_dir), lambda ds: svc))
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -248,7 +248,7 @@ def test_http_rejections(server):
 
 
 def test_http_reports_a_service_that_is_not_ready(out_dir):
-    def not_ready():
+    def not_ready(dataset):
         raise RuntimeError("still loading")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), d.make_handler(lambda: d.load_results(out_dir), not_ready))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
