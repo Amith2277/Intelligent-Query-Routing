@@ -82,6 +82,22 @@ bash scripts/05_analysis.sh
 Writes `out/results.md` (steady state, bootstrap CIs, leave-one-shape-out, overhead, transfer to
 TPC-H and London, London entity holdout) and `out/drift_results.md` (advisor decisions, recovery).
 
+## Dashboard (results view and query demo)
+
+```bash
+bash scripts/dashboard.sh            # then open http://localhost:8765 (also from a Windows browser)
+bash scripts/dashboard.sh --no-exec  # routing only, never touches the databases
+```
+
+- **Results**: charts and tables drawn from the files in `out/` (nothing is recomputed). A missing
+  file hides its section.
+- **Query demo** (TSBS): for a pasted SELECT, the 19 features, the eligibility checks, the
+  point-lookup bypass, both predicted latencies, the decision, and the features that drove it
+  (SHAP values). The router is trained like seed 0 of `rqr.evaluate` and cached in `out/_dashboard/`.
+  "Run on both tiers" times the query on PostgreSQL (read-only session) and DuckDB with the
+  labelling harness, 10 s cap per run. Only single plain SELECT statements are accepted, and the
+  server listens on 127.0.0.1 only.
+
 ## Suggested clock (start = 0:00)
 
 | Time | Stage |

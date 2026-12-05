@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Query Router Dashboard</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --surface-2: #f0f0ed;
+  --border: #e2e2dd;
+  --text: #191919;
+  --text-2: #5f5f5a;
+  --text-3: #8a8a84;
+  --grid: #ececE7;
+  --axis: #c9c9c3;
+  --accent: #257de0;
+  --accent-ink: #1b64be;
+  --hot: #f47230;
+  --cold: #257de0;
+  --router: #257de0;
+  --adaptive: #00b894;
+  --neutral: #a9a9a3;
+  --neutral-2: #cfcfc9;
+  --good: #0aac23;
+  --good-ink: #006c10;
+  --bad: #dc3c3d;
+  --bad-ink: #b42324;
+  --warn-ink: #8a5a00;
+  --code-bg: #f3f3f0;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121212; --surface: #1b1b1b; --surface-2: #232323; --border: #2f2f2f;
+    --text: #efefef; --text-2: #b0b0aa; --text-3: #85857f; --grid: #2a2a2a; --axis: #4a4a46;
+    --accent: #338ced; --accent-ink: #6aabf1; --hot: #e76624; --cold: #338ced; --router: #338ced;
+    --adaptive: #00a888; --neutral: #6c6c68; --neutral-2: #484845;
+    --good: #0aac23; --good-ink: #4cc760; --bad: #dc3c3d; --bad-ink: #f07a7b; --warn-ink: #e7b34a;
+    --code-bg: #161616; --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121212; --surface: #1b1b1b; --surface-2: #232323; --border: #2f2f2f;
+  --text: #efefef; --text-2: #b0b0aa; --text-3: #85857f; --grid: #2a2a2a; --axis: #4a4a46;
+  --accent: #338ced; --accent-ink: #6aabf1; --hot: #e76624; --cold: #338ced; --router: #338ced;
+  --adaptive: #00a888; --neutral: #6c6c68; --neutral-2: #484845;
+  --good: #0aac23; --good-ink: #4cc760; --bad: #dc3c3d; --bad-ink: #f07a7b; --warn-ink: #e7b34a;
+  --code-bg: #161616; --shadow: none;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
+header.top { background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
+header.top .wrap { display: flex; align-items: center; gap: 16px; min-height: 60px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+.brand { font-weight: 650; letter-spacing: -0.01em; font-size: 16px; margin-right: auto; }
+.brand small { display: block; font-weight: 400; color: var(--text-2); font-size: 12.5px; letter-spacing: 0; }
+nav.tabs { display: flex; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 9px; }
+nav.tabs button { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 7px; cursor: pointer; }
+nav.tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 550; }
+.theme-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+main { padding: 24px 0 64px; }
+section.panel { display: none; }
+section.panel.active { display: block; }
+.intro { color: var(--text-2); max-width: 760px; margin: 0 0 20px; }
+h2 { font-size: 19px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h3 { font-size: 15px; margin: 0 0 8px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: var(--shadow); }
+.card .sub { color: var(--text-2); font-size: 13.5px; margin: 0 0 14px; max-width: 820px; }
+.tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 18px; }
+@media (max-width: 1060px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 560px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.tile .k { color: var(--text-2); font-size: 12.5px; }
+.tile .v { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .n { color: var(--text-3); font-size: 12px; margin-top: 2px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); margin: 0 0 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.chart { width: 100%; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { font-family: inherit; }
+details.tbl { margin-top: 10px; }
+details.tbl summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
+.tablewrap { overflow-x: auto; margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--text-2); font-weight: 550; font-size: 12.5px; white-space: nowrap; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap; }
+.pill.better { color: var(--good-ink); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
+.pill.worse { color: var(--bad-ink); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.note { font-size: 13px; color: var(--text-2); border-left: 3px solid var(--border); padding: 4px 0 4px 12px; margin: 12px 0 0; }
+.tip { position: fixed; pointer-events: none; z-index: 50; background: var(--text); color: var(--bg); font-size: 12.5px; line-height: 1.4; padding: 7px 10px; border-radius: 7px; max-width: 300px; opacity: 0; transition: opacity .08s; white-space: pre-line; }
+.tip.on { opacity: 1; }
+.muted { color: var(--text-2); }
+.err { color: var(--bad-ink); }
+.foot { color: var(--text-3); font-size: 12px; margin-top: 28px; }
+
+/* query demo */
+.demo { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 18px; align-items: start; }
+@media (max-width: 900px) { .demo { grid-template-columns: 1fr; } }
+label.f { display: block; font-size: 13px; color: var(--text-2); margin: 0 0 6px; }
+select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+textarea { font: 13px/1.5 ui-monospace, Consolas, "Cascadia Mono", monospace; font-variant-ligatures: none; min-height: 190px; resize: vertical; }
+pre.sql, code { font-variant-ligatures: none; }
+select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 550; }
+.btn:disabled { opacity: .5; cursor: default; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); }
+.decision { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.tierbadge { font-size: 22px; font-weight: 700; padding: 8px 16px; border-radius: 10px; color: #fff; letter-spacing: -0.01em; }
+.tierbadge.hot { background: var(--hot); }
+.tierbadge.cold { background: var(--cold); }
+.tierbadge small { display: block; font-size: 11.5px; font-weight: 500; opacity: .92; letter-spacing: 0; }
+.decision .why { flex: 1; min-width: 220px; font-size: 14px; }
+.checks { list-style: none; padding: 0; margin: 0; font-size: 13.5px; }
+.checks li { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.checks li:last-child { border-bottom: 0; }
+.mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; margin-top: 1px; }
+.mark.ok { background: var(--good); }
+.mark.no { background: var(--bad); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13.5px; }
+.kv dt { color: var(--text-2); }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+pre.sql { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; }
+.placeholder { color: var(--text-3); text-align: center; padding: 40px 10px; }
+.status-line { font-size: 13px; color: var(--text-2); margin-top: 8px; min-height: 20px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">Learned Query Routing and Index Advisor
+      <small>Hot tier: PostgreSQL + TimescaleDB · Cold tier: DuckDB over Parquet</small></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="results">Results</button>
+      <button role="tab" aria-selected="false" data-tab="demo">Query demo</button>
+    </nav>
+    <button class="theme-btn" id="themeBtn" title="Switch light / dark">Theme</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- ======================= RESULTS ======================= -->
+  <section class="panel active" id="panel-results" role="tabpanel">
+    <p class="intro">Results of the final run (TSBS test split unless stated). A latency ratio is the total
+      time of a policy's choices divided by the total time if every query went to its faster tier (the oracle):
+      1.00 is perfect, 1.17 means 17% extra time.</p>
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card">
+      <h2>Steady state: every policy against the oracle</h2>
+      <p class="sub" id="steadySub">Extra time over the oracle, mean of 5 training seeds. Error bars show ± 1 sd across seeds.</p>
+      <div class="legend"><span><i style="background:var(--router)"></i>This project's router</span><span><i style="background:var(--neutral)"></i>Baselines</span></div>
+      <div class="chart" id="chSteady"></div>
+      <details class="tbl"><summary>Table, with the significance test against the router</summary><div class="tablewrap" id="tbSteady"></div></details>
+      <p class="note" id="steadyNote"></p>
+    </div>
+
+    <div class="card">
+      <h2>Stability over 10 re-drawn splits</h2>
+      <p class="sub">Each dot is one random train/val/test split; the tick is the mean. W/T/L counts the router's significant wins, ties and losses against each policy.</p>
+      <div class="chart" id="chSplits"></div>
+      <details class="tbl"><summary>Table</summary><div class="tablewrap" id="tbSplits"></div></details>
+    </div>
+
+    <div class="card">
+      <h2>When decision time is charged</h2>
+      <p class="sub">Each policy pays for what it computes before it decides: nothing for the static rule, feature extraction for rules, EXPLAIN for the planner-cost rule, features plus prediction for learned policies. The point-lookup bypass skips parsing for raw-row queries.</p>
+      <div class="legend"><span><i style="background:var(--neutral)"></i>Free (decision time not counted)</span><span><i style="background:var(--router)"></i>Charged</span></div>
+      <div class="chart" id="chCharged"></div>
+      <details class="tbl"><summary>Table</summary><div class="tablewrap" id="tbCharged"></div></details>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Workload drift</h2>
+        <p class="sub" id="driftSub">Replay of a steady phase, an incident burst, recovery and steady again (3 scheduler seeds).</p>
+        <div class="legend"><span><i style="background:var(--router)"></i>Router, frozen</span><span><i style="background:var(--adaptive)"></i>Router, adaptive</span><span><i style="background:var(--neutral)"></i>Static recency rule</span></div>
+        <div class="chart" id="chDrift"></div>
+        <details class="tbl"><summary>Table</summary><div class="tablewrap" id="tbDrift"></div></details>
+      </div>
+      <div class="card">
+        <h2>Index advisor: write cost of each candidate</h2>
+        <p class="sub" id="waSub">Ingest slowdown when the index exists, 95% interval over paired, randomized repetitions.</p>
+        <div class="chart" id="chWrite"></div>
+        <details class="tbl"><summary>Table</summary><div class="tablewrap" id="tbWrite"></div></details>
+        <p class="note" id="advisorNote"></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Generalisation</h2>
+      <p class="sub">Leave one query shape out of training, then test on it; transfer of the TSBS router to other datasets.</p>
+      <div class="grid2">
+        <div><h3>Unseen query shapes (latency ratio)</h3><div class="tablewrap" id="tbLoso"></div></div>
+        <div><h3>Other datasets (mean over runs)</h3><div class="tablewrap" id="tbTransfer"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Other storage settings</h2>
+      <p class="sub">Cold tier on object storage (delay model checked against real HTTP reads), and TimescaleDB native compression as an alternative to a second engine. Mean latency ratio over 10 splits.</p>
+      <h3>Cold tier on object storage</h3><div class="tablewrap" id="tbObject"></div>
+      <p class="note">Routing still pays when each request to the cold store costs about 1 ms; from 5 ms on, the router, the static rule and the planner-cost rule tie, because the hot tier wins nearly every query.</p>
+      <h3 style="margin-top:20px">TimescaleDB compression</h3><div class="tablewrap" id="tbComp"></div>
+    </div>
+    <p class="foot" id="sources"></p>
+  </section>
+
+  <!-- ======================= QUERY DEMO ======================= -->
+  <section class="panel" id="panel-demo" role="tabpanel">
+    <p class="intro">Paste a TSBS query (table <code>cpu</code>, joined to <code>tags</code> if needed) or pick a test query
+      the router never trained on. The router extracts 19 features, checks whether the hot tier holds the data, and
+      predicts the latency on each tier. <span id="demoInfo"></span></p>
+    <div class="demo">
+      <div>
+        <div class="card">
+          <label class="f" for="ex">Example (test split, never used for training)</label>
+          <select id="ex"><option>Loading…</option></select>
+          <label class="f" for="sql" style="margin-top:14px">SQL (PostgreSQL dialect)</label>
+          <textarea id="sql" spellcheck="false"></textarea>
+          <label class="check" style="margin-top:10px"><input type="checkbox" id="idx"> Assume a supporting index exists (the advisor's what-if)</label>
+          <div class="row">
+            <button class="btn primary" id="routeBtn">Route query</button>
+            <button class="btn" id="runBtn" title="Times the query on both tiers (warm-up, then 3 to 8 runs, median)">Run on both tiers</button>
+          </div>
+          <div class="status-line" id="status"></div>
+        </div>
+        <div class="card" id="featCard" hidden>
+          <h3>The 19 features</h3>
+          <div class="tablewrap" id="tbFeat"></div>
+        </div>
+      </div>
+      <div id="out"><div class="card placeholder">Choose an example or write a query, then press <b>Route query</b>.</div></div>
+    </div>
+  </section>
+</main>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const f3 = v => v == null ? "–" : (+v).toFixed(3);
+const f2 = v => v == null ? "–" : (+v).toFixed(2);
+const pct = v => v == null ? "–" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(0)}%`;
+const ms = v => v == null ? "–" : (v < 10 ? (+v).toFixed(2) : v < 100 ? (+v).toFixed(1) : Math.round(v).toLocaleString()) + " ms";
+const SHORT = {
+  "router (dual LightGBM)": "Router (dual LightGBM)",
+  "router + point-lookup bypass": "Router + point-lookup bypass",
+  "router: plain LightGBM (ablation)": "Router, unweighted (ablation)",
+  "static recency rule": "Static recency rule",
+  "always cold": "Always cold",
+  "rows-threshold rule": "Rows-threshold rule",
+  "shape rule (agg without bucket -> cold)": "Shape rule",
+  "structure lookup (tuned on train+val)": "Structure lookup",
+  "ridge (dual)": "Ridge regression",
+  "direct classifier": "Direct classifier",
+  "NN regressor (Neo-style, plan-free)": "Neural regressor (Neo-style)",
+  "LinUCB bandit (Bao-style)": "LinUCB bandit (Bao-style)",
+  "planner-cost rule": "Planner-cost rule",
+  "point rule (point -> hot, rest -> cold)": "Point rule",
+  "point + planner (point -> hot, rest by planner cost)": "Point + planner rule",
+};
+const short = p => SHORT[p] || p;
+const isRouter = p => /^router/.test(p);
+
+async function api(url, body) {
+  const r = await fetch(url, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
+  return j;
+}
+
+/* ---------- theme & tabs ---------- */
+(function () {
+  let t = null; try { t = localStorage.getItem("rqr-theme"); } catch (e) {}
+  if (t) document.documentElement.dataset.theme = t;
+  $("#themeBtn").onclick = () => {
+    const dark = getComputedStyle(document.documentElement).colorScheme.includes("dark");
+    const next = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("rqr-theme", next); } catch (e) {}
+    redraw();
+  };
+  document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
+    document.querySelectorAll("nav.tabs button").forEach(x => x.setAttribute("aria-selected", x === b));
+    document.querySelectorAll("section.panel").forEach(p => p.classList.toggle("active", p.id === "panel-" + b.dataset.tab));
+    if (b.dataset.tab === "results") redraw();
+  });
+})();
+
+/* ---------- tooltip ---------- */
+const tip = $("#tip");
+document.addEventListener("mousemove", e => {
+  const t = e.target.closest && e.target.closest("[data-tip]");
+  if (!t) { tip.classList.remove("on"); return; }
+  tip.textContent = t.getAttribute("data-tip");
+  tip.classList.add("on");
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = e.clientY - h - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+});
+
+/* ---------- chart primitives (SVG strings) ---------- */
+function ticksFor(max, n = 5) {
+  const raw = max / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw);
+  const out = []; for (let v = 0; v <= max + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+// bar with square left end and 4px rounded right end
+function hbarPath(x0, y, w, h, r = 4) {
+  r = Math.min(r, w, h / 2);
+  return `M${x0},${y}h${w - r}a${r},${r} 0 0 1 ${r},${r}v${h - 2 * r}a${r},${r} 0 0 1 ${-r},${r}h${-(w - r)}z`;
+}
+function vbarPath(x, y0, w, h, r = 4) {
+  r = Math.min(r, h, w / 2);
+  return `M${x},${y0}v${-(h - r)}a${r},${r} 0 0 1 ${r},${-r}h${w - 2 * r}a${r},${r} 0 0 1 ${r},${r}v${h - r}z`;
+}
+/* [width, label column, narrow]: below 560 px the label goes above its mark and the plot uses the full width */
+function labelW(el, rows) {
+  const W = el.clientWidth || 640, N = W < 560;
+  const longest = Math.max(...rows.map(r => r.label.length));
+  return [W, N ? 0 : Math.min(Math.max(110, longest * 6.6 + 12), W * 0.42), N];
+}
+function rowLabel(N, L, y, cy, r) {
+  const b = r.strong ? 'font-weight="600"' : "";
+  return N ? `<text x="0" y="${y + 13}" font-size="12.5" fill="var(--text)" ${b}>${esc(r.label)}</text>`
+           : `<text x="${L - 10}" y="${cy + 4}" font-size="12.5" text-anchor="end" fill="var(--text)" ${b}>${esc(r.label)}</text>`;
+}
+
+/* horizontal bars of a value with a zero baseline; values beyond `max` are drawn broken */
+function hbar(el, rows, o) {
+  const [W, L, N] = labelW(el, rows);
+  const rowH = N ? 46 : 30, barH = 16, top = 6, axisH = o.axisLabel ? 40 : 26, right = N ? 96 : 92;
+  const H = top + rows.length * rowH + axisH;
+  const max = o.max, x = v => L + (W - L - right) * Math.min(v, max) / max;
+  const ticks = ticksFor(max, N ? 3 : 5);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "")}">`;
+  for (const t of ticks) s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${H - axisH}" stroke="var(--grid)"/>
+    <text x="${x(t)}" y="${H - axisH + 16}" font-size="11" text-anchor="middle" fill="var(--text-3)">${esc(o.tick(t))}</text>`;
+  rows.forEach((r, i) => {
+    const y = top + i * rowH, cy = N ? y + 31 : y + rowH / 2, yb = cy - barH / 2, w = Math.max(0, x(r.value) - L), broken = r.value > max;
+    s += `<g data-tip="${esc(r.tip)}"><rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent"/>` + rowLabel(N, L, y, cy, r);
+    if (w > 0) s += `<path d="${hbarPath(L, yb, w, barH)}" fill="${r.color}"/>`;
+    if (broken) s += `<path d="M${L + w - 18},${yb - 2}l6,${barH + 4}M${L + w - 12},${yb - 2}l6,${barH + 4}" stroke="var(--surface)" stroke-width="3"/>`;
+    if (r.lo != null && r.hi != null && !broken) {
+      s += `<line x1="${x(r.lo)}" x2="${x(r.hi)}" y1="${yb + barH / 2}" y2="${yb + barH / 2}" stroke="var(--text)" stroke-width="1.5"/>
+        <line x1="${x(r.lo)}" x2="${x(r.lo)}" y1="${yb + 3}" y2="${yb + barH - 3}" stroke="var(--text)" stroke-width="1.5"/>
+        <line x1="${x(r.hi)}" x2="${x(r.hi)}" y1="${yb + 3}" y2="${yb + barH - 3}" stroke="var(--text)" stroke-width="1.5"/>`;
+    }
+    const vx = Math.max(x(r.value), r.hi != null && !broken ? x(r.hi) : 0) + 6;
+    s += `<text x="${vx}" y="${cy + 4}" font-size="12" fill="var(--text-2)">${esc(r.valueLabel)}${broken ? (N ? " →" : " (off scale)") : ""}</text></g>`;
+  });
+  s += `<line x1="${L}" x2="${L}" y1="${top}" y2="${H - axisH}" stroke="var(--axis)"/>`;
+  if (o.axisLabel) s += `<text x="${L + (W - L - right) / 2}" y="${H - 2}" font-size="11" text-anchor="middle" fill="var(--text-3)">${esc(o.axisLabel)}</text>`;
+  el.innerHTML = s + "</svg>";
+}
+
+/* dot strip: several values per row, mean tick */
+function dotstrip(el, rows, o) {
+  const [W, L, N] = labelW(el, rows);
+  const rowH = N ? 46 : 30, top = 6, axisH = 26, right = N ? 80 : 92;
+  const H = top + rows.length * rowH + axisH;
+  const lo = o.min, hi = o.max, x = v => L + (W - L - right) * (Math.min(Math.max(v, lo), hi) - lo) / (hi - lo);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "")}">`;
+  for (let t = lo; t <= hi + 1e-9; t += o.step * (N ? 2 : 1)) s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${H - axisH}" stroke="var(--grid)"/>
+    <text x="${x(t)}" y="${H - axisH + 16}" font-size="11" text-anchor="middle" fill="var(--text-3)">${t.toFixed(2)}</text>`;
+  rows.forEach((r, i) => {
+    const y = top + i * rowH, cy = N ? y + 31 : y + rowH / 2, off = r.mean > hi;
+    s += `<g data-tip="${esc(r.tip)}"><rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent"/>` + rowLabel(N, L, y, cy, r) + `
+      <line x1="${L}" x2="${W - right}" y1="${cy}" y2="${cy}" stroke="var(--grid)"/>`;
+    if (!off) {
+      s += `<line x1="${x(Math.min(...r.values))}" x2="${x(Math.max(...r.values))}" y1="${cy}" y2="${cy}" stroke="${r.color}" stroke-width="2" opacity=".5"/>`;
+      r.values.forEach(v => s += `<circle cx="${x(v)}" cy="${cy}" r="4.5" fill="${r.color}" stroke="var(--surface)" stroke-width="2"/>`);
+      s += `<line x1="${x(r.mean)}" x2="${x(r.mean)}" y1="${cy - 9}" y2="${cy + 9}" stroke="var(--text)" stroke-width="2"/>`;
+    } else {
+      s += `<text x="${W - right - 4}" y="${cy + 4}" font-size="11.5" text-anchor="end" fill="var(--text-3)">beyond ${hi.toFixed(2)} →</text>`;
+    }
+    s += `<text x="${W - right + 8}" y="${cy + 4}" font-size="12" fill="var(--text-2)">${esc(r.valueLabel)}</text></g>`;
+  });
+  el.innerHTML = s + "</svg>";
+}
+
+/* dumbbell: two values per row (free -> charged) */
+function dumbbell(el, rows, o) {
+  const [W, L, N] = labelW(el, rows);
+  const rowH = N ? 46 : 30, top = 6, axisH = 26, right = N ? 64 : 92;
+  const H = top + rows.length * rowH + axisH;
+  const lo = o.min, hi = o.max, x = v => L + (W - L - right) * (Math.min(Math.max(v, lo), hi) - lo) / (hi - lo);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "")}">`;
+  for (let t = lo; t <= hi + 1e-9; t += o.step * (N ? 2 : 1)) s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${H - axisH}" stroke="var(--grid)"/>
+    <text x="${x(t)}" y="${H - axisH + 16}" font-size="11" text-anchor="middle" fill="var(--text-3)">${t.toFixed(1)}</text>`;
+  rows.forEach((r, i) => {
+    const y = top + i * rowH, cy = N ? y + 31 : y + rowH / 2;
+    s += `<g data-tip="${esc(r.tip)}"><rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent"/>` + rowLabel(N, L, y, cy, r);
+    if (r.a > hi) {
+      s += `<text x="${W - right - 4}" y="${cy + 4}" font-size="11.5" text-anchor="end" fill="var(--text-3)">beyond ${hi.toFixed(1)} →</text>`;
+    } else {
+      s += `<line x1="${x(r.a)}" x2="${x(r.b)}" y1="${cy}" y2="${cy}" stroke="var(--neutral-2)" stroke-width="2"/>
+        <circle cx="${x(r.a)}" cy="${cy}" r="5" fill="var(--neutral)" stroke="var(--surface)" stroke-width="2"/>
+        <circle cx="${x(r.b)}" cy="${cy}" r="5" fill="var(--router)" stroke="var(--surface)" stroke-width="2"/>`;
+    }
+    s += `<text x="${W - right + 8}" y="${cy + 4}" font-size="12" fill="var(--text-2)">${esc(r.valueLabel)}</text></g>`;
+  });
+  el.innerHTML = s + "</svg>";
+}
+
+/* grouped vertical bars */
+function vgroups(el, groups, series, o) {
+  const W = el.clientWidth || 480, H = 240, top = 18, bottom = 40, left = 40, right = 8;
+  const max = o.max, y = v => top + (H - top - bottom) * (1 - Math.min(v, max) / max);
+  const gw = (W - left - right) / groups.length, bw = Math.min(26, (gw - 18) / series.length - 2);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "")}">`;
+  for (const t of ticksFor(max, 4)) s += `<line x1="${left}" x2="${W - right}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/>
+    <text x="${left - 6}" y="${y(t) + 4}" font-size="11" text-anchor="end" fill="var(--text-3)">${esc(o.tick(t))}</text>`;
+  groups.forEach((g, gi) => {
+    const gx = left + gi * gw + (gw - series.length * (bw + 2)) / 2;
+    g.items.forEach((it, si) => {
+      const bx = gx + si * (bw + 2), h = Math.max(0, y(0) - y(it.value));
+      s += `<g data-tip="${esc(it.tip)}"><rect x="${bx - 1}" y="${top}" width="${bw + 2}" height="${H - top - bottom}" fill="transparent"/>`;
+      if (h > 0) s += `<path d="${vbarPath(bx, y(0), bw, h)}" fill="${series[si].color}"/>`;
+      s += `</g>`;
+    });
+    s += `<text x="${left + gi * gw + gw / 2}" y="${H - bottom + 16}" font-size="11.5" text-anchor="middle" fill="var(--text-2)">${esc(g.label)}</text>`;
+  });
+  s += `<line x1="${left}" x2="${W - right}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/>`;
+  if (o.axisLabel) s += `<text x="${left}" y="${H - 4}" font-size="11" fill="var(--text-3)">${esc(o.axisLabel)}</text>`;
+  el.innerHTML = s + "</svg>";
+}
+
+function table(cols, rows) {
+  let s = "<table><thead><tr>" + cols.map(c => `<th class="${c.num ? "num" : ""}">${esc(c.h)}</th>`).join("") + "</tr></thead><tbody>";
+  for (const r of rows) s += "<tr>" + cols.map(c => `<td class="${c.num ? "num" : ""}">${c.html ? c.v(r) : esc(c.v(r))}</td>`).join("") + "</tr>";
+  return s + "</tbody></table>";
+}
+function verdictPill(v) {
+  if (!v) return "";
+  const cls = /router better|better than/.test(v) ? "better" : /worse/.test(v) ? "worse" : "";
+  return `<span class="pill ${cls}">${esc(v)}</span>`;
+}
+
+/* ---------- results ---------- */
+let RES = null;
+function redraw() { if (RES && $("#panel-results").classList.contains("active")) drawResults(RES); }
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(redraw, 120); });
+
+function drawResults(R) {
+  const h = R.headline || {};
+  const tiles = [];
+  if (h.router != null) tiles.push(["Router", f3(h.router) + "×", h.router_splits ? `${f3(h.router_splits.mean)} ± ${f3(h.router_splits.sd)} over 10 splits` : "latency ratio"]);
+  if (h.bypass != null) tiles.push(["Router + point-lookup bypass", f3(h.bypass) + "×", "latency ratio"]);
+  if (h.best_baseline) tiles.push(["Best baseline", f3(h.best_baseline.ratio) + "×", short(h.best_baseline.policy)]);
+  if (h.static != null) tiles.push(["Static recency rule", f3(h.static) + "×", "the usual tiering rule"]);
+  if (h.drift_rise) tiles.push(["Slowdown in an incident burst", pct(h.drift_rise.router), `router; static rule ${pct(h.drift_rise.static)}`]);
+  if (h.overhead_p50_ms != null) tiles.push(["Decision time", ms(h.overhead_p50_ms), "median, features + prediction"]);
+  $("#tiles").innerHTML = tiles.map(t => `<div class="tile"><div class="k">${esc(t[0])}</div><div class="v">${esc(t[1])}</div><div class="n">${esc(t[2])}</div></div>`).join("");
+
+  // steady state
+  if (R.steady) {
+    const rows = R.steady.rows.filter(r => r.policy !== "oracle").sort((a, b) => a.ratio - b.ratio);
+    $("#steadySub").textContent = `Extra time over the oracle on ${R.steady.n_test} routable test queries, mean of 5 training seeds. Error bars show ± 1 sd across seeds (deterministic rules have none).`;
+    hbar($("#chSteady"), rows.map(r => ({
+      label: short(r.policy), value: r.ratio - 1, strong: isRouter(r.policy),
+      lo: r.sd ? r.ratio - r.sd - 1 : null, hi: r.sd ? r.ratio + r.sd - 1 : null,
+      color: isRouter(r.policy) ? "var(--router)" : "var(--neutral)",
+      valueLabel: f3(r.ratio) + "×",
+      tip: `${short(r.policy)}\nLatency ratio ${f3(r.ratio)}${r.sd ? " ± " + f3(r.sd) : ""}\nWithin 10% of the best tier: ${(r.acc_band10 * 100).toFixed(1)}% of queries\np95 latency ${ms(r.p95_ms)}${r.vs_router ? "\nAgainst the router: " + r.vs_router : ""}`,
+    })), {max: 1.0, tick: t => "+" + Math.round(t * 100) + "%", axisLabel: "extra time over the oracle", title: "Latency ratio by policy"});
+    $("#tbSteady").innerHTML = table([
+      {h: "Policy", v: r => short(r.policy)},
+      {h: "Latency ratio", num: 1, v: r => f3(r.ratio) + (r.sd ? " ± " + f3(r.sd) : "")},
+      {h: "Within 10% of best", num: 1, v: r => r.acc_band10 == null ? "–" : (r.acc_band10 * 100).toFixed(1) + "%"},
+      {h: "p95", num: 1, v: r => ms(r.p95_ms)},
+      {h: "Router minus policy [95% CI]", num: 1, v: r => r.diff == null ? "" : `${f3(r.diff)} [${f3(r.lo)}, ${f3(r.hi)}]`},
+      {h: "Verdict", html: 1, v: r => verdictPill(r.vs_router)},
+    ], R.steady.rows);
+    const ties = R.steady.rows.filter(r => r.vs_router === "no significant difference").map(r => short(r.policy));
+    $("#steadyNote").textContent = ties.length ? `Paired bootstrap on seed 0: the router is significantly faster than the static rule and the simple rules, but not significantly different from ${ties.join(", ")}.` : "";
+  }
+
+  // splits
+  if (R.splits && R.splits.length) {
+    const rows = R.splits.filter(r => r.values && r.values.length).sort((a, b) => a.mean - b.mean);
+    const maxShown = 2.0;
+    dotstrip($("#chSplits"), rows.map(r => ({
+      label: short(r.policy), values: r.values, mean: r.mean, strong: isRouter(r.policy),
+      color: isRouter(r.policy) ? "var(--router)" : "var(--neutral)",
+      valueLabel: r.router_wtl && r.router_wtl !== "-" ? `W/T/L ${r.router_wtl}` : f3(r.mean),
+      tip: `${short(r.policy)}\nMean ${f3(r.mean)} ± ${f3(r.sd)}, range ${f3(r.min)} to ${f3(r.max)}${r.router_wtl && r.router_wtl !== "-" ? "\nRouter wins / ties / losses: " + r.router_wtl : ""}`,
+    })), {min: 1.0, max: maxShown, step: 0.2, title: "Latency ratio over 10 splits"});
+    $("#tbSplits").innerHTML = table([
+      {h: "Policy", v: r => short(r.policy)}, {h: "Mean", num: 1, v: r => f3(r.mean)}, {h: "sd", num: 1, v: r => f3(r.sd)},
+      {h: "Min", num: 1, v: r => f3(r.min)}, {h: "Max", num: 1, v: r => f3(r.max)}, {h: "Router W/T/L", num: 1, v: r => r.router_wtl || ""},
+    ], rows);
+  }
+
+  // charged
+  if (R.overhead_charged && R.overhead_charged.length) {
+    const rows = R.overhead_charged.slice().sort((a, b) => a.ratio_charged - b.ratio_charged);
+    dumbbell($("#chCharged"), rows.map(r => ({
+      label: short(r.policy), a: r.ratio_free, b: r.ratio_charged, strong: isRouter(r.policy),
+      valueLabel: f3(r.ratio_charged) + "×",
+      tip: `${short(r.policy)}\nFree ${f3(r.ratio_free)} → charged ${f3(r.ratio_charged)}\nMedian decision time ${ms(r.median_oh_ms)} (${r.overhead})${r.vs_router ? "\nAgainst the router (charged): " + r.vs_router : ""}`,
+    })), {min: 1.0, max: 2.0, step: 0.2, title: "Latency ratio with decision time charged"});
+    $("#tbCharged").innerHTML = table([
+      {h: "Policy", v: r => short(r.policy)}, {h: "Pays for", v: r => r.overhead}, {h: "Median decision", num: 1, v: r => ms(r.median_oh_ms)},
+      {h: "Ratio, free", num: 1, v: r => f3(r.ratio_free)}, {h: "Ratio, charged", num: 1, v: r => f3(r.ratio_charged)},
+      {h: "Against the router", html: 1, v: r => verdictPill(r.vs_router)},
+    ], rows);
+  }
+
+  // drift
+  if (R.drift) {
+    const sys = [["router frozen", "Router, frozen", "var(--router)"], ["router adaptive", "Router, adaptive", "var(--adaptive)"], ["static recency", "Static recency rule", "var(--neutral)"]];
+    const by = Object.fromEntries(R.drift.rows.map(r => [r.system, r]));
+    const phases = [["ratio_steady", "Steady"], ["ratio_incident_burst", "Burst"], ["ratio_recovery", "Recovery"], ["ratio_steady_after", "Steady again"]];
+    const present = sys.filter(s => by[s[0]]);
+    vgroups($("#chDrift"), phases.map(([k, lab]) => ({label: lab, items: present.map(s => ({value: by[s[0]][k] - 1, tip: `${s[1]}, ${lab.toLowerCase()}\nLatency ratio ${f3(by[s[0]][k])}`}))})),
+      present.map(s => ({name: s[1], color: s[2]})), {max: Math.max(1.0, ...present.flatMap(s => phases.map(p => by[s[0]][p[0]] - 1))), tick: t => "+" + Math.round(t * 100) + "%", axisLabel: "extra time over the oracle"});
+    $("#tbDrift").innerHTML = table([
+      {h: "System", v: r => r.system}, ...phases.map(([k, lab]) => ({h: lab, num: 1, v: r => f3(r[k])})),
+      {h: "Excess time", num: 1, v: r => r.regret_s == null ? "" : r.regret_s.toFixed(1) + " s"},
+      {h: "Queries to recover", num: 1, v: r => r.recovery_queries},
+    ], present.map(s => by[s[0]]));
+    const rf = by["router frozen"], st = by["static recency"];
+    if (rf && st) $("#driftSub").textContent = `Replay of a steady phase, an incident burst, recovery and steady again (3 scheduler seeds). Excess time over the oracle: router ${rf.regret_s.toFixed(1)} s, static rule ${st.regret_s.toFixed(1)} s.`;
+  }
+
+  // write cost
+  if (R.write_amp && R.write_amp.slowdown_pct) {
+    const w = R.write_amp, keys = Object.keys(w.slowdown_pct);
+    const NAME = {C1: "C1 (hostname, time)", C2: "C2 (usage_user)", C3: "C3 (time)", "C1+C2": "C1 + C2", "C1+C2+C3": "All three"};
+    const rows = keys.map(k => ({k, v: w.slowdown_pct[k], ci: (w.ci95 || {})[k]}));
+    hbar($("#chWrite"), rows.map(r => ({
+      label: NAME[r.k] || r.k, value: r.v / 100, lo: r.ci ? r.ci[0] / 100 : null, hi: r.ci ? r.ci[1] / 100 : null,
+      color: "var(--neutral)", valueLabel: r.v.toFixed(1) + "%",
+      tip: `${NAME[r.k] || r.k}\nIngest slowdown ${r.v.toFixed(1)}%${r.ci ? ` [${r.ci[0].toFixed(1)}, ${r.ci[1].toFixed(1)}]` : ""}${w.wal_extra_pct && w.wal_extra_pct[r.k] != null ? `\nExtra WAL ${w.wal_extra_pct[r.k].toFixed(1)}%` : ""}`,
+    })), {max: Math.max(0.6, ...rows.map(r => (r.ci ? r.ci[1] : r.v) / 100)) * 1.05, tick: t => Math.round(t * 100) + "%", axisLabel: "slower ingest"});
+    $("#waSub").textContent = `Ingest slowdown when the index exists, with a 95% interval over ${w.reps || "several"} paired, randomized repetitions.`;
+    $("#tbWrite").innerHTML = table([
+      {h: "Index", v: r => NAME[r.k] || r.k}, {h: "Slowdown", num: 1, v: r => r.v.toFixed(1) + "%"},
+      {h: "95% interval", num: 1, v: r => r.ci ? `${r.ci[0].toFixed(1)} to ${r.ci[1].toFixed(1)}%` : ""},
+      {h: "Extra WAL", num: 1, v: r => w.wal_extra_pct && w.wal_extra_pct[r.k] != null ? w.wal_extra_pct[r.k].toFixed(1) + "%" : ""},
+    ], rows);
+    const none = R.drift && R.drift.indexes_created && R.drift.indexes_created.every(x => x === "[]");
+    $("#advisorNote").textContent = none ? "The advisor created no index in any drift run: no candidate's read benefit outweighed its write cost. C1 and C3 repeat the keys of indexes the hot tier already has, so only C2 was a new access path." : "";
+  }
+
+  // generalisation
+  if (R.loso) $("#tbLoso").innerHTML = table([
+    {h: "Held-out shape", v: r => r.held_out_shape}, {h: "Queries", num: 1, v: r => r.n},
+    {h: "Router", num: 1, v: r => f3(r.router)}, {h: "Static", num: 1, v: r => f3(r.static)}, {h: "Rows rule", num: 1, v: r => f3(r.rows_rule)},
+  ], R.loso);
+  if (R.transfer) {
+    const keep = /^(static recency rule|zero-shot router \(trained on TSBS\)|few-shot router \(\+\d+ \w+ labels\)|in-domain router.*)$/;
+    const rows = [];
+    for (const [ds, lab] of [["tpch", "TPC-H"], ["london", "London"]]) for (const r of R.transfer[ds] || []) if (keep.test(r.setting)) rows.push({ds: lab, ...r});
+    $("#tbTransfer").innerHTML = table([
+      {h: "Dataset", v: r => r.ds}, {h: "Setting", v: r => r.setting}, {h: "Mean", num: 1, v: r => f3(r.mean)},
+      {h: "vs static W/T/L", num: 1, v: r => r["vs static W/T/L"] || ""},
+    ], rows);
+  }
+  if (R.object_storage) {
+    const pols = ["router (dual LightGBM)", "static recency rule", "point rule (point -> hot, rest -> cold)", "planner-cost rule"];
+    const scen = s => /RTT 0/.test(s) ? "Local HTTP, no added delay" : (s.match(/RTT \d+ ms/) || [s])[0] + " per request";
+    $("#tbObject").innerHTML = table([
+      {h: "Scenario", v: r => scen(r.scenario)},
+      ...pols.map(p => ({h: short(p), num: 1, v: r => f3(r[p + " mean"])})),
+      {h: "Router vs planner W/T/L", num: 1, v: r => r["router vs planner-cost rule W/T/L"] || ""},
+    ], R.object_storage.filter(r => !/HTTP overhead$/.test(r.scenario) || /RTT 0/.test(r.scenario)));
+  }
+  if (R.compression) $("#tbComp").innerHTML = table([
+    {h: "Policy", v: r => r.policy}, {h: "Mean", num: 1, v: r => f3(r.mean)}, {h: "sd", num: 1, v: r => f3(r.sd)},
+    {h: "Router (PG vs DuckDB) W/T/L", num: 1, v: r => r["router (PG vs DuckDB) W/T/L"] || ""},
+  ], R.compression);
+
+  $("#sources").textContent = "Sources in out/: " + Object.entries(R.sources || {}).map(([k, v]) => `${k} (${v})`).join(" · ");
+}
+
+/* ---------- query demo ---------- */
+let EX = [], READY = false, EXEC = false;
+const status = (t, cls = "") => { const el = $("#status"); el.className = "status-line " + cls; el.textContent = t; };
+
+async function initDemo() {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const s = await api("/api/status");
+      READY = true; EXEC = s.exec_enabled;
+      $("#demoInfo").textContent = `Router variant ${s.variant}, margin ${s.delta >= 0 ? "+" : ""}${s.delta.toFixed(2)} (ln ms). Data ${s.data_start.slice(0, 10)} to ${s.simulated_now.slice(0, 10)}; the hot tier holds data from ${s.hot_min_time ? s.hot_min_time.slice(0, 16).replace("T", " ") : "?"}.`;
+      if (!EXEC) { $("#runBtn").disabled = true; $("#runBtn").title = "Turned off (--no-exec)"; }
+      break;
+    } catch (e) {
+      status(e.message.includes("loading") ? "Loading the router…" : "Query demo unavailable: " + e.message, e.message.includes("loading") ? "" : "err");
+      if (!e.message.includes("loading")) return;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  }
+  status("");
+  EX = await api("/api/examples");
+  const groups = {};
+  EX.forEach((e, i) => (groups[e.shape] = groups[e.shape] || []).push([e, i]));
+  $("#ex").innerHTML = `<option value="">Choose an example…</option>` + Object.entries(groups).map(([g, list]) =>
+    `<optgroup label="${esc(g)}">` + list.map(([e, i]) => `<option value="${i}">${esc(e.label)}${e.faster ? ` (faster on ${e.faster})` : ""}</option>`).join("") + "</optgroup>").join("");
+  $("#ex").onchange = () => { const e = EX[$("#ex").value]; if (e) { $("#sql").value = e.sql; route(); } };
+}
+
+function predBars(r) {
+  const vals = [["Hot (PostgreSQL)", r.pred_hot_ms, "var(--hot)"], ["Cold (DuckDB)", r.pred_cold_ms, "var(--cold)"]];
+  const el = document.createElement("div"); el.className = "chart";
+  const out = $("#predChart"); out.appendChild(el);
+  const max = Math.max(...vals.map(v => v[1])) * 1.15;
+  hbar(el, vals.map(v => ({label: v[0], value: v[1], color: v[2], valueLabel: ms(v[1]), tip: `${v[0]}\nPredicted ${ms(v[1])}`})),
+    {max, tick: t => t < 10 ? t.toFixed(1) : Math.round(t), axisLabel: "predicted latency (ms)"});
+}
+
+function driversChart(r) {
+  const el = $("#drvChart"); if (!el || !r.drivers.length) return;
+  const rows = r.drivers, [W, L, N] = labelW(el, rows.map(d => ({label: d.name}))), rowH = N ? 44 : 28, top = 4, H = top + rows.length * rowH + 22, right = 56;
+  const m = Math.max(...rows.map(d => Math.abs(d.push))) * 1.1, cx = L + (W - L - right) / 2, sc = (W - L - right) / 2 / m;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Features that drove the decision">
+    <text x="${cx - 6}" y="${H - 4}" font-size="11" text-anchor="end" fill="var(--text-3)">← towards hot</text>
+    <text x="${cx + 6}" y="${H - 4}" font-size="11" fill="var(--text-3)">towards cold →</text>`;
+  rows.forEach((d, i) => {
+    const y = top + i * rowH, w = Math.abs(d.push) * sc, hot = d.push < 0, bh = 14, yb = (N ? y + 30 : y + rowH / 2) - bh / 2, cy = yb + bh / 2;
+    const path = hot ? `M${cx},${yb}h${-(w - 4)}a4,4 0 0 0 -4,4v${bh - 8}a4,4 0 0 0 4,4h${w - 4}z` : hbarPath(cx, yb, w, bh);
+    s += `<g data-tip="${esc(`${d.name} = ${+d.value.toFixed(4)}\nShifts ln(hot) − ln(cold) by ${d.push >= 0 ? "+" : ""}${d.push.toFixed(2)}, towards ${d.towards}`)}">
+      <rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent"/>
+      ${rowLabel(N, L, y, cy, {label: d.name})}
+      <path d="${path}" fill="${hot ? "var(--hot)" : "var(--cold)"}"/>
+      <text x="${W - right + 8}" y="${cy + 4}" font-size="11.5" fill="var(--text-2)">${d.push >= 0 ? "+" : ""}${d.push.toFixed(2)}</text></g>`;
+  });
+  s += `<line x1="${cx}" x2="${cx}" y1="${top}" y2="${H - 18}" stroke="var(--axis)"/>`;
+  el.innerHTML = s + "</svg>";
+}
+
+function renderRoute(r) {
+  const tierName = t => t === "hot" ? "Hot tier" : "Cold tier";
+  const engine = t => t === "hot" ? "PostgreSQL + TimescaleDB" : "DuckDB over Parquet";
+  const pathName = {router: "Decided by the router", bypass: "Point-lookup fast path", rule: "Eligibility rule"}[r.path];
+  let m = "";
+  if (r.measured) {
+    const x = r.measured;
+    m = `<div class="card"><h3>Measured during labelling (${esc(x.qid)}, ${esc(x.split)} split)</h3>
+      <dl class="kv"><dt>Hot tier</dt><dd>${ms(x.hot_ms)}</dd><dt>Cold tier</dt><dd>${ms(x.cold_ms)}</dd>
+      ${x.best ? `<dt>Faster tier</dt><dd>${tierName(x.best)}</dd><dt>This decision</dt><dd>${x.correct ? '<span class="pill better">✓ chose the faster tier</span>' : `<span class="pill worse">✗ ${f2(x.ratio)}× the faster tier</span>`}</dd>` : `<dt>Note</dt><dd class="muted">no hot-tier label: the query is ineligible, so it was never run on the hot tier</dd>`}</dl>
+      ${x.split === "train" || x.split === "val" ? `<p class="note">The router trained on this query, so this is not a fair test. Use a test-split example.</p>` : ""}</div>`;
+  }
+  $("#out").innerHTML = `
+    <div class="card">
+      <div class="decision">
+        <div class="tierbadge ${r.tier}">${tierName(r.tier)}<small>${engine(r.tier)}</small></div>
+        <div class="why"><b>${esc(pathName)}.</b> ${esc(r.reason)}<div class="muted" style="font-size:12.5px;margin-top:4px">Decision took ${ms(r.decision_ms)}. The static recency rule would send it ${r.static_tier}${r.bypass && r.eligible ? `; the router alone would pick ${r.router_tier}` : ""}.</div></div>
+      </div>
+    </div>
+    <div class="card"><h3>Can the hot tier answer it?</h3><ul class="checks">${r.checks.map(c => `<li><span class="mark ${c.ok ? "ok" : "no"}" aria-label="${c.ok ? "passed" : "failed"}">${c.ok ? "✓" : "✗"}</span><span><b>${esc(c.name)}</b> <span class="muted">${esc(c.detail)}</span></span></li>`).join("")}</ul></div>
+    <div class="card"><h3>Predicted latency${r.path !== "router" ? ' <span class="muted" style="font-weight:400">(computed for reference; not used for this decision)</span>' : ""}</h3><div id="predChart"></div></div>
+    ${r.drivers.length ? `<div class="card"><h3>What drove the prediction</h3><p class="sub">Each feature's push on predicted ln(hot) − ln(cold), from the two LightGBM models (SHAP values).</p><div class="chart" id="drvChart"></div></div>` : ""}
+    ${m}
+    <div class="card" id="execCard"><h3>Run on both tiers</h3><p class="sub" id="execSub">${r.eligible ? (EXEC ? "Press <b>Run on both tiers</b> to time this query on PostgreSQL and DuckDB now (warm-up, then 3 to 8 runs, median; 10 s cap per run)." : "Running queries is turned off.") : "Ineligible queries only have the cold tier to run on."}</p><div id="execOut"></div>
+      ${r.duck_sql ? `<details class="tbl"><summary>DuckDB version of the query</summary><pre class="sql">${esc(r.duck_sql)}</pre></details>` : ""}</div>`;
+  predBars(r); driversChart(r);
+  $("#featCard").hidden = false;
+  $("#tbFeat").innerHTML = table([{h: "Feature", html: 1, v: f => `<span data-tip="${esc(f.help)}">${esc(f.name)}</span>`}, {h: "Value", num: 1, v: f => Number.isInteger(f.value) ? f.value : (+f.value.toPrecision(4))}], r.features);
+}
+
+function renderExec(x) {
+  const one = (t, name) => `<div><h3 style="margin-top:6px">${name}</h3>
+    <dl class="kv"><dt>Status</dt><dd>${esc(t.status)}</dd><dt>Median</dt><dd>${ms(t.ms)}</dd><dt>Runs</dt><dd>${(t.runs || []).map(v => (+v).toFixed(2)).join(", ") || "–"}</dd><dt>Rows</dt><dd>${t.n_rows}</dd></dl>
+    ${t.error ? `<p class="err">${esc(t.error)}</p>` : ""}
+    ${t.preview && t.preview.length ? `<div class="tablewrap"><table><tbody>${t.preview.map(r => "<tr>" + r.map(v => `<td>${esc(v)}</td>`).join("") + "</tr>").join("")}</tbody></table></div>` : ""}</div>`;
+  let head = "";
+  if (x.best) head = `<p>${x.correct ? '<span class="pill better">✓ The decision picked the faster tier</span>' : `<span class="pill worse">✗ The chosen tier took ${f2(x.ratio)}× as long as the faster one</span>`}
+    &nbsp;${x.same_result ? '<span class="pill">Same result on both tiers</span>' : '<span class="pill worse">Results differ between tiers</span>'}</p>`;
+  $("#execOut").innerHTML = head + `<div class="grid2">${one(x.hot, "Hot tier · PostgreSQL")}${one(x.cold, "Cold tier · DuckDB")}</div>`;
+}
+
+let LAST = null;
+async function route() {
+  if (!READY) return;
+  const sql = $("#sql").value;
+  $("#routeBtn").disabled = true; status("Routing…");
+  try { LAST = await api("/api/route", {sql, has_index: $("#idx").checked}); renderRoute(LAST); status(""); }
+  catch (e) { status(e.message, "err"); }
+  finally { $("#routeBtn").disabled = false; }
+}
+async function run() {
+  if (!READY || !EXEC) return;
+  if (!LAST || LAST.sql !== $("#sql").value.trim().replace(/;\s*$/, "")) await route();
+  if (!LAST || !LAST.eligible) return;
+  $("#runBtn").disabled = true; status("Running on both tiers…"); $("#execOut").innerHTML = '<p class="muted">Running…</p>';
+  try { renderExec(await api("/api/execute", {sql: $("#sql").value, has_index: $("#idx").checked})); status(""); }
+  catch (e) { $("#execOut").innerHTML = ""; status(e.message, "err"); }
+  finally { $("#runBtn").disabled = false; }
+}
+$("#routeBtn").onclick = route;
+$("#runBtn").onclick = run;
+$("#idx").onchange = () => { if (LAST) route(); };
+$("#sql").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) route(); });
+
+api("/api/results").then(r => { RES = r; drawResults(r); }).catch(e => { $("#tiles").innerHTML = `<p class="err">Could not load results: ${esc(e.message)}</p>`; });
+initDemo();
+</script>
+</body>
+</html>
