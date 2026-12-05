@@ -1,156 +1,166 @@
-# Query routing + index advisor: 12-hour run kit (WSL2, native PostgreSQL/TimescaleDB, DuckDB)
+# Intelligent Query Routing and Index Recommendation for Tiered Time-Series Databases
 
-Your machine: i7-1355U (10 cores / 12 threads), 16 GB RAM, Windows + WSL2 Ubuntu-24.04.
-Everything runs natively inside WSL (no Docker). Docker Desktop is not needed and its engine was
-not running in your `docker info` output anyway.
+A lightweight learned router that decides, **for every query**, whether a row store (hot tier) or a
+column store (cold tier) will answer it faster, plus an index advisor that accepts an index only
+when its query benefit outweighs its measured write cost.
 
-## What I changed from the spec to fit 12 hours (and why)
+- **Hot tier:** PostgreSQL 16 + TimescaleDB, holding the recent window of data
+- **Cold tier:** DuckDB over ZSTD-compressed Parquet, holding the full history
+- **Router:** 19 features read from the SQL syntax tree (no database access) feed two LightGBM
+  regressors that predict the latency on each tier; the query goes to the tier predicted faster
+- **Index advisor:** scores candidate partial indexes on the hot tier by decayed query benefit
+  against measured ingest slowdown
 
-| Item | Spec v3 | This kit | Why |
-|---|---|---|---|
-| TPC-H scale | SF10 | **SF1** (`SF=10 bash scripts/03_tpch.sh` if you have spare time) | SF10 cold queries and loading would eat 3+ hours of the label budget |
-| Label timeout | 60 s | **15 s** (`RQR_TIMEOUT_S`) | A 60 s timeout on a slow query costs 60 s x repeats; censored labels stay valid for routing |
-| Queries labeled | ~thousands per dataset | TSBS 2,500 main + 700 burst + 600 recovery, TPC-H 600, London 600 | Fits the ~6 h label cap; every stage is resumable if it hits its cap |
-| Index labels | 3 candidates | same, hot tier only, ~20 min each | unchanged |
-| Live validation segment | optional | **skipped** | not needed for the headline claims; add later if time allows |
-| Planner / learned baselines | 6 + oracle | 6 + oracle **plus** a LinUCB bandit (Bao-style) and a neural regressor (Neo-style) | you asked to add the learned-optimizer comparison |
+The common alternative, a *static recency rule* ("recent data → hot tier"), looks only at the age
+of the data. This project measures how much better a query-aware choice is, and where it is not.
 
-The learned baselines are small re-implementations on the same 19 features, not the published
-systems. Say so in the report; the published systems are cited as context, never re-run.
+## Key results
 
-## Step 0: Windows side (5 minutes)
+All numbers come from one final run of the whole pipeline on the TSBS DevOps benchmark
+(309 routable test queries, 5 model seeds). The latency ratio is total latency divided by that of a
+perfect oracle that always picks the faster tier (1.0 is ideal).
 
-1. Copy `config/wslconfig.txt` to `%UserProfile%\.wslconfig` (name must start with the dot).
-   It gives WSL 11 GB RAM, 10 threads, 4 GB swap and stops WSL shutting down when idle.
-   Your WSL currently sees only 7.6 GB, which is too little.
-2. PowerShell: `wsl --shutdown`, then open **Ubuntu-24.04** (it is your default distro).
-3. Power settings: plugged in, "Best performance" mode, sleep = never, lid open. Close Chrome and
-   anything heavy before the labeling stage. Laptop CPUs throttle under a 6 hour load, so
-   the harness measures canary queries and discards labels from throttled periods.
+| Result | Value |
+|---|---|
+| Router latency ratio, fixed test split | **1.17** (static recency rule 3.40; strongest fixed rules 1.21–1.23) |
+| Router latency ratio, 10 re-drawn splits | **1.12 ± 0.02**, the steadiest of all policies |
+| Routing decision time | 0.81 ms median uncached, 0.056 ms cached by query template |
+| Slowdown during an incident-driven workload shift | **+2%** for the router vs +39% for the static rule |
+| Index advisor | all three candidate indexes rejected: 8–35% ingest slowdown for no net gain |
+| Measurement quality | 2,066 routable queries timed on both tiers, 0 result mismatches between engines |
 
-## Step 1: put the kit in the Linux filesystem and install (~25 min)
+Honest limits: the router's lead over the strongest fixed rules is narrow, it does not beat a
+direct classifier, and it must be fine-tuned on each new dataset (zero-shot transfer to TPC-H and
+London smart-meter data is worse than the static rule). Everything ran on one laptop, one query at
+a time, with generated workloads.
+
+## How it works
+
+```
+SQL query ──► sqlglot parser ──► 19 features ──► LightGBM (hot)  ──► predicted T_hot ─┐
+             (no DB access)                 └─► LightGBM (cold) ──► predicted T_cold ─┴─► hot if T_hot < T_cold − δ
+                                                                                        else cold
+Text check: simple point lookups bypass the model and go hot.
+Queries that start before the hot window go cold by rule.
+```
+
+The pipeline that produces the training data and the results has ten stages: data preparation,
+dataset context, query generation, query pools and splits, latency labels (every query timed on
+both tiers, warm runs, median kept, results fingerprinted), loading and cleaning, models,
+evaluation, drift replay with the index advisor, and cost tools (write amplification,
+compression, object-storage delay).
+
+## Repository layout
+
+```
+.
+├── src/rqr/          Python package (run modules as  python -m rqr.<module>)
+├── tests/            component tests C00–C13 in tiers unit/ data/ db/ e2e/ (see tests/README.md)
+├── scripts/          numbered shell pipeline, env.sh, run_tests.sh, smoke_test.sh, dashboard.sh
+├── config/           wslconfig.txt (WSL2 resource settings used for the experiments)
+├── pyproject.toml
+└── requirements.txt  pinned versions the pipeline was developed and tested with
+```
+
+Generated folders are not in the repository and are recreated by the scripts:
+`data/` (datasets, several GB), `out/` (labels, models, results) and `smoke/` (smoke-test sandbox).
+
+### Main modules (`src/rqr/`)
+
+| Module | Role |
+|---|---|
+| `features.py` | 19-feature sqlglot extractor and canonical query templates |
+| `querygen.py`, `querygen_other.py` | query generators for TSBS (8 shapes), London (8) and TPC-H (5), rendered for both SQL dialects |
+| `harness.py`, `label.py` | measurement harness (timeouts, repeats, canary queries, result fingerprints, resume) and its CLI |
+| `prep_*.py`, `synth_data.py` | dataset loading, Parquet export, hot/cold parity checks, hot-tier trim; synthetic smoke data |
+| `build_pools.py`, `splits.py`, `data.py` | query pools, feature tables, train/validation/test splits, label joins |
+| `models.py`, `evaluate.py` | regressors, baselines, metrics and the routing experiments |
+| `candidates.py`, `drift.py`, `scheduler.py`, `measure_write_amp.py` | candidate indexes, the advisor, incident drift replay, write amplification |
+| `robustness.py`, `rule_baseline.py` | re-drawn splits, transfer uncertainty, out-of-range queries; model-free rules vs the router |
+| `cold_delay.py`, `cold_calibrate.py` | cold tier on simulated object storage, and the delay model checked against real HTTP reads |
+| `compression_baseline.py` | TimescaleDB native compression as a single-engine baseline |
+| `validate_queries.py`, `validate_features.py`, `diagnose.py`, `review_checks.py` | workload, label and feature validation; regret breakdown; read-only review checks |
+| `dashboard.py` | local web dashboard: results view and an interactive routing demo |
+
+## Requirements
+
+- Linux (developed on Ubuntu 24.04 under WSL2; any recent Ubuntu should work). Keep the project on
+  the Linux filesystem, not under `/mnt/c`, which is much slower for databases.
+- PostgreSQL 16 with TimescaleDB, Go (for the TSBS data generator) and Python ≥ 3.10.
+  `scripts/00_wsl_setup.sh` installs all of them.
+- About 16 GB RAM and 10 GB free disk. The experiments used an Intel i7-1355U laptop with WSL2
+  limited to 11 GB and 10 threads (`config/wslconfig.txt`).
+
+## Getting started
 
 ```bash
-# in Ubuntu-24.04. Download rqr_kit.tar.gz to Windows first, then:
-mkdir -p ~ && tar xzf /mnt/c/Users/<you>/Downloads/rqr_kit.tar.gz -C ~
+git clone https://github.com/Amith2277/Intelligent-Query-Routing.git ~/rqr
 cd ~/rqr
-bash scripts/00_wsl_setup.sh        # PostgreSQL 16 + TimescaleDB, TSBS (Go), Python venv
-source scripts/env.sh
-bash scripts/smoke_test.sh          # 10-15 min on tiny synthetic data; must end with SMOKE TEST PASSED
+bash scripts/00_wsl_setup.sh     # PostgreSQL 16 + TimescaleDB, TSBS (Go), Python venv
+source scripts/env.sh            # activates the venv, puts src/ on PYTHONPATH, sets the DB connection, starts PostgreSQL
+bash scripts/smoke_test.sh       # 10–15 min on tiny synthetic data; must end with "SMOKE TEST PASSED"
 ```
 
-Never work under `/mnt/c/...`; that path is several times slower for databases.
-Run long jobs inside `tmux` (`tmux new -s rqr`), so a closed terminal does not stop them.
+`scripts/env.sh` expects the repository at `~/rqr` (as cloned above); source it in every new shell.
 
-## Step 2: data (~1.5 h, mostly unattended)
+The scripts use a local PostgreSQL user `postgres` with password `password` by default. This is
+for a throwaway local database only; set `RQR_PG_DSN` to use your own connection string.
+
+Run long stages inside `tmux` so a closed terminal does not stop them.
+
+## Reproducing the experiments
+
+| Step | Command | Time (approx.) |
+|---|---|---|
+| 1. TSBS DevOps data (run first: it recreates the `rqr` database) | `bash scripts/01_tsbs.sh` | 25–40 min |
+| 2. London smart-meter data (downloads ~760 MB) | `bash scripts/02_london.sh` | 10–20 min |
+| 3. TPC-H SF1 via DuckDB's built-in generator | `bash scripts/03_tpch.sh` | 5–10 min |
+| 4. Query pools and latency labels on both tiers | `bash scripts/04_labels.sh` | ~6 h, resumable |
+| 5. Analysis: routing, robustness, transfer, drift, advisor | `bash scripts/05_analysis.sh` | ~1 h |
+
+- Each data script ends with a **parity check** (row counts, entity counts, time bounds and a
+  checksum, hot vs cold). Stop if it prints `Parity FAILED`.
+- Labelling is resumable: re-run the same command after an interruption and finished
+  measurements are skipped. Canary queries detect thermal throttling, and labels from throttled
+  periods are dropped.
+- Results are written to `out/results.md` and `out/drift_results.md`.
+- If DuckDB's `tpch` extension is unavailable, `scripts/03b_tpch_official_dbgen.sh` builds the
+  TPC-H `dbgen` tool from source instead (untested fallback).
+
+## Tests
 
 ```bash
-source ~/rqr/scripts/env.sh
-bash scripts/01_tsbs.sh      # FIRST: the TSBS loader recreates database 'rqr'. 25-40 min
-bash scripts/02_london.sh    # downloads 759 MB, keeps a quarter of the files. 10-20 min
-bash scripts/03_tpch.sh      # SF1 via DuckDB's built-in dbgen. 5-10 min
+bash scripts/run_tests.sh unit   # no database, under a minute
+bash scripts/run_tests.sh data   # read-only checks of the generated files in out/
+bash scripts/run_tests.sh db     # throwaway database rqr_test, created and dropped
+bash scripts/run_tests.sh e2e    # whole pipeline on synthetic data in rqr_smoke
+bash scripts/run_tests.sh all
 ```
 
-TPC-H "official dbgen with curl": the official kit sits behind a registration form on tpc.org, so
-it cannot be fetched with curl. Two routes: (a) the default above, because DuckDB's `tpch`
-extension embeds the TPC-H generator (nothing to download); (b) if `INSTALL tpch` is blocked,
-`bash scripts/03b_tpch_official_dbgen.sh` fetches a GitHub mirror of the same dbgen source and
-builds it (this fallback is untested).
+Tests are numbered by pipeline component (C00 configuration … C12 end to end, C13 dashboard).
+A guard stops any test tier other than `data` that points at the real database or project folder.
+Tests marked `threat` probe hidden risks; see `tests/README.md`.
 
-Each prep script ends with a **parity check** (per-day row counts, entity counts, time bounds and
-an integer checksum, hot vs cold). If it prints `Parity FAILED`, stop and fix before labeling.
-
-## Step 3: pools and labels (~6 h, unattended, inside tmux)
+## Dashboard
 
 ```bash
-bash scripts/04_labels.sh
-```
-
-Stages and caps: TSBS main 2.5 h, TPC-H 0.6 h, London 0.6 h, drift pools 1 h, three index
-configurations 0.3 h each, plan costs and write-amplification measurement ~15 min. Re-run the same
-command after an interruption: finished (query, tier, index) combinations are skipped. Watch
-`tail -f out/labels_tsbs.jsonl | cut -c1-120` or the console. A line
-`[canary] drift 1.45x` means thermal throttling or background load; the harness waits two
-minutes, rechecks, and the loader later drops labels from bad periods.
-
-## Step 4: analysis (~1 h)
-
-```bash
-bash scripts/05_analysis.sh
-```
-
-Writes `out/results.md` (steady state, bootstrap CIs, leave-one-shape-out, overhead, transfer to
-TPC-H and London, London entity holdout) and `out/drift_results.md` (advisor decisions, recovery).
-
-## Dashboard (results view and query demo)
-
-```bash
-bash scripts/dashboard.sh            # then open http://localhost:8765 (also from a Windows browser)
+bash scripts/dashboard.sh            # http://localhost:8765
 bash scripts/dashboard.sh --no-exec  # routing only, never touches the databases
 ```
 
-- **Results**: charts and tables drawn from the files in `out/` (nothing is recomputed). A missing
-  file hides its section.
-- **Query demo** (TSBS): for a pasted SELECT, the 19 features, the eligibility checks, the
-  point-lookup bypass, both predicted latencies, the decision, and the features that drove it
-  (SHAP values). The router is trained like seed 0 of `rqr.evaluate` and cached in `out/_dashboard/`.
-  "Run on both tiers" times the query on PostgreSQL (read-only session) and DuckDB with the
-  labelling harness, 10 s cap per run. Only single plain SELECT statements are accepted, and the
+- **Results:** charts and tables drawn from the files in `out/`.
+- **Query demo:** paste a SELECT on the TSBS data to see its 19 features, the bypass check, both
+  predicted latencies, the routing decision and the features that drove it (SHAP values).
+  Optionally run it on both tiers. Only single plain SELECT statements are accepted, and the
   server listens on 127.0.0.1 only.
 
-## Suggested clock (start = 0:00)
+## Datasets
 
-| Time | Stage |
-|---|---|
-| 0:00 | Windows config, `wsl --shutdown`, setup script |
-| 0:30 | smoke test (go to lunch) |
-| 0:50 | TSBS, London, TPC-H data |
-| 2:20 | pools + labels start (tmux) |
-| 8:20 | labels done |
-| 8:20 to 9:30 | analysis |
-| 9:30 to 11:00 | write-up from `out/*.md`; buffer for reruns |
+| Dataset | Role | Source |
+|---|---|---|
+| TSBS DevOps (`cpu`): 100 hosts, 10 s interval, 30 days, 25.9M rows | training and main evaluation | generated with [TSBS](https://github.com/timescale/tsbs) |
+| TPC-H SF1 | transfer test | generated with DuckDB's `tpch` extension |
+| London Smart Meter (LCL): 1,000 households, 12 months, half-hourly | real telemetry, transfer test | London Datastore, CC BY 4.0 (the dataset has no query log, so its queries are generated) |
 
-## What to say in the report (honest wording for the abstract)
-
-- **Overhead**: say "about 1 ms uncached, about 0.1 ms with feature caching" unless your laptop's
-  `results.md` section 3 shows p99 under 1 ms. Parsing dominates.
-- **London**: the data is real telemetry (5,567 households, half-hourly, CC BY 4.0) but the dataset
-  contains no query log, so the recency-biased access pattern is synthetic. Write "real-world
-  telemetry data with a synthetic recency-biased workload", not "authentic access patterns".
-- **Baselines**: "re-implemented learned baselines (bandit router in the spirit of Bao, neural
-  latency regressor in the spirit of Neo) on identical features".
-- **TPC-H**: SF1 unless you ran SF10.
-- **Drift**: the replay is by lookup (no concurrency). Recovery is defined in `drift.py`.
-
-## Layout
-
-```
-rqr/
-├── pyproject.toml, requirements.txt, README.md
-├── src/rqr/        Python package (run modules as  python -m rqr.<module>)
-├── tests/          component tests C00-C12 in tiers unit/ data/ db/ e2e/ (see tests/README.md)
-├── scripts/        numbered shell pipeline, env.sh (puts src/ on PYTHONPATH), run_tests.sh
-├── config/         wslconfig.txt for the Windows side
-├── data/  out/     real-run data and results (RQR_ROOT=~/rqr)
-└── smoke/          smoke-test sandbox, data/ and out/ (RQR_ROOT=~/rqr/smoke, wiped on every smoke run)
-```
-
-`source scripts/env.sh` is enough to run everything; alternatively `pip install -e .` in the venv.
-
-## Files
-
-All modules live in `src/rqr/`; tests in `tests/`.
-
-| File | Role |
-|---|---|
-| `diagnose.py`, `validate_queries.py`, `validate_features.py` | regret breakdown of the router; authenticity/usefulness checks of the query workload; validation of the labels and the 19 features |
-| `review_checks.py` | read-only checks from the 11 Nov review: variant chosen per split, per-query accuracy vs total latency, drift with bootstrap intervals, router vs classifier with equal training data |
-| `features.py` | 19-feature sqlglot extractor, canonical templates |
-| `querygen.py`, `querygen_other.py` | TSBS (8 shapes), London (8), TPC-H (5) generators, dual-dialect SQL |
-| `harness.py`, `label.py` | measurement harness (timeouts, repeats, canaries, fingerprints, resume) and CLI |
-| `prep_*.py`, `synth_data.py` | dataset loading, Parquet export, parity, hot-tier trim; synthetic smoke data |
-| `build_pools.py`, `splits.py`, `data.py` | pools, features, splits, label joins |
-| `models.py`, `evaluate.py` | regressors, baselines, metrics, all routing experiments |
-| `candidates.py`, `drift.py`, `scheduler.py`, `measure_write_amp.py` | indexes, advisor, drift replay, write amplification |
-| `robustness.py`, `rule_baseline.py`, `cold_delay.py`, `cold_calibrate.py`, `compression_baseline.py`, `bucket_test.py` | re-drawn splits, transfer uncertainty, out-of-range queries; model-free point-lookup rules vs the router; cold tier on simulated object storage, and that delay model checked against real reads over HTTP (DuckDB httpfs, delayed local server; `cold_delay --calibrated` re-scores with the measured correction); TimescaleDB compression baseline; DuckDB bucketing timing |
-| `tests/` | component test suite, run with `bash scripts/run_tests.sh {unit,data,db,e2e,all}`; see `tests/README.md` |
+The learned baselines (a LinUCB bandit in the spirit of Bao and an MLP in the spirit of Neo) are
+small re-implementations on the same 19 features, not the published systems.
